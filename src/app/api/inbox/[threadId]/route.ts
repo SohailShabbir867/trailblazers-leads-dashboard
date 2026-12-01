@@ -1,0 +1,32 @@
+import { NextRequest, NextResponse } from "next/server";
+import { mutateDb } from "@/lib/server/store";
+
+export async function PATCH(
+  request: NextRequest,
+  { params }: { params: Promise<{ threadId: string }> }
+) {
+  try {
+    const { threadId } = await params;
+    const body = (await request.json()) as { unread?: boolean };
+
+    const thread = await mutateDb((db) => {
+      const target = db.threads.find((t) => t.id === threadId);
+      if (!target) return null;
+      if (typeof body.unread === "boolean") {
+        target.unread = body.unread;
+      }
+      return target;
+    });
+
+    if (!thread) {
+      return NextResponse.json({ error: "Thread not found" }, { status: 404 });
+    }
+
+    return NextResponse.json({ thread });
+  } catch {
+    return NextResponse.json(
+      { error: "Invalid request payload" },
+      { status: 400 }
+    );
+  }
+}
