@@ -13,51 +13,17 @@ import {
   Copy,
   Check,
 } from "lucide-react";
-
-export interface NotificationItem {
-  id: string;
-  title: string;
-  detail: string;
-  time: string;
-  unread: boolean;
-  tone: "green" | "amber" | "neutral";
-}
+import { INITIAL_NOTIFICATIONS } from "@/config/notifications";
+import type { NotificationItem, UserAvailability } from "@/types";
 
 interface TopBarProps {
-  userStatus: "Operational" | "Away";
+  userStatus: UserAvailability;
   onToggleUserStatus: () => void;
   animationsEnabled: boolean;
   onToggleAnimations: () => void;
   onOpenSettings: () => void;
   onLogout: () => void;
 }
-
-const INITIAL_NOTIFICATIONS: NotificationItem[] = [
-  {
-    id: "n1",
-    title: "Warm reply in Queue",
-    detail: "Acme Dental replied via sales@devsohail.tech — tagged Interested.",
-    time: "4m ago",
-    unread: true,
-    tone: "green",
-  },
-  {
-    id: "n2",
-    title: "AI draft ready for review",
-    detail: "Pending draft generated for Alex Carter. Awaiting Send or Edit.",
-    time: "12m ago",
-    unread: true,
-    tone: "green",
-  },
-  {
-    id: "n3",
-    title: "Mailbox warm-up healthy",
-    detail: "sales@devsohail.tech & info@glome.tech — 0.9% bounce rate.",
-    time: "1h ago",
-    unread: false,
-    tone: "neutral",
-  },
-];
 
 export function TopBar({
   userStatus,
@@ -133,31 +99,30 @@ export function TopBar({
             }
             aria-label="Notifications"
             aria-expanded={openMenu === "notifications"}
-            className={`relative flex h-10 w-10 items-center justify-center rounded-xl border transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#46ec56]/70 ${
+            className={`relative flex h-10 w-10 items-center justify-center rounded-full border transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#bcff01]/70 ${
               openMenu === "notifications"
-                ? "border-[#46ec56]/45 bg-[#121a15] text-[#f3f7f4]"
-                : "border-white/[0.08] bg-[#0e1411]/85 text-[#c6d0ca] hover:border-white/[0.16] hover:bg-[#131b17] hover:text-white"
-            } backdrop-blur-md`}
+                ? "border-[#bcff01]/50 bg-[#161e1d] text-[#eef2f0]"
+                : "border-[#9bd9b2]/15 bg-[#111717]/90 text-[#c8d4cf] hover:border-[#9bd9b2]/30 hover:bg-[#171f1e] hover:text-white"
+            } backdrop-blur-xl`}
           >
             <Bell className="h-[17px] w-[17px]" strokeWidth={1.8} />
             {unreadCount > 0 && (
               <span
-                className="absolute top-2 right-2 h-2 w-2 rounded-full bg-[#46ec56]"
-                style={{ boxShadow: "0 0 8px rgba(70, 236, 86, 0.9)" }}
+                className="absolute top-2 right-2 h-2 w-2 rounded-full bg-[#bcff01]"
+                style={{ boxShadow: "0 0 8px rgba(188, 255, 1, 0.9)" }}
               />
             )}
           </button>
 
-          {/* Notifications Dropdown */}
           {openMenu === "notifications" && (
-            <div className="absolute right-0 mt-2.5 w-80 sm:w-[340px] rounded-2xl border border-white/[0.09] bg-[#0d1310]/95 p-3 shadow-[0_24px_60px_rgba(0,0,0,0.75)] backdrop-blur-xl">
-              <div className="flex items-center justify-between px-1.5 pb-2.5 border-b border-white/[0.06]">
+            <div className="absolute right-0 mt-2.5 w-80 sm:w-[340px] rounded-2xl border border-[#9bd9b2]/15 bg-[#111717]/95 p-3 shadow-[0_24px_60px_rgba(0,0,0,0.8)] backdrop-blur-xl">
+              <div className="flex items-center justify-between border-b border-[#9bd9b2]/10 px-1.5 pb-2.5">
                 <div className="flex items-center gap-2">
-                  <span className="text-xs font-semibold tracking-wide text-[#f3f7f4]">
+                  <span className="text-xs font-semibold tracking-wide text-[#eef2f0]">
                     Notifications
                   </span>
                   {unreadCount > 0 && (
-                    <span className="rounded-full bg-[#46ec56]/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#46ec56]">
+                    <span className="rounded-full bg-[#bcff01]/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#bcff01]">
                       {unreadCount} new
                     </span>
                   )}
@@ -166,7 +131,7 @@ export function TopBar({
                   <button
                     type="button"
                     onClick={handleMarkAllRead}
-                    className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[#8f9c95] transition-colors hover:text-[#46ec56]"
+                    className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[#8b9892] transition-colors hover:text-[#bcff01]"
                   >
                     <CheckCheck className="h-3 w-3" />
                     Mark all read
@@ -174,7 +139,7 @@ export function TopBar({
                 )}
               </div>
 
-              <div className="mt-2 flex flex-col gap-1.5 max-h-72 overflow-y-auto">
+              <div className="mt-2 flex max-h-72 flex-col gap-1.5 overflow-y-auto">
                 {notifications.map((item) => (
                   <button
                     key={item.id}
@@ -182,25 +147,25 @@ export function TopBar({
                     onClick={() => handleMarkOneRead(item.id)}
                     className={`flex w-full items-start gap-2.5 rounded-xl p-2.5 text-left transition-colors ${
                       item.unread
-                        ? "bg-[#46ec56]/[0.06] hover:bg-[#46ec56]/[0.1]"
+                        ? "bg-[#2a4c3c]/35 hover:bg-[#2a4c3c]/55"
                         : "hover:bg-white/[0.04]"
                     }`}
                   >
                     <span
                       className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
-                        item.unread ? "bg-[#46ec56]" : "bg-white/20"
+                        item.unread ? "bg-[#bcff01]" : "bg-[#4d9472]/40"
                       }`}
                     />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-2">
-                        <p className="truncate text-xs font-medium text-[#eef3ef]">
+                        <p className="truncate text-xs font-medium text-[#eef2f0]">
                           {item.title}
                         </p>
-                        <span className="shrink-0 font-mono text-[10px] text-[#7b8780]">
+                        <span className="shrink-0 font-mono text-[10px] text-[#7c8a84]">
                           {item.time}
                         </span>
                       </div>
-                      <p className="mt-0.5 text-[11px] leading-relaxed text-[#95a29b]">
+                      <p className="mt-0.5 text-[11px] leading-relaxed text-[#96a49e]">
                         {item.detail}
                       </p>
                     </div>
@@ -220,95 +185,90 @@ export function TopBar({
             }
             aria-label="Account menu"
             aria-expanded={openMenu === "profile"}
-            className={`flex h-10 items-center gap-2 rounded-full border pl-1.5 pr-2.5 transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#46ec56]/70 ${
+            className={`flex h-10 items-center gap-2 rounded-full border pl-1.5 pr-2.5 transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#bcff01]/70 ${
               openMenu === "profile"
-                ? "border-[#46ec56]/45 bg-[#121a15]"
-                : "border-white/[0.08] bg-[#0e1411]/85 hover:border-white/[0.16] hover:bg-[#131b17]"
-            } backdrop-blur-md`}
+                ? "border-[#bcff01]/50 bg-[#161e1d]"
+                : "border-[#9bd9b2]/15 bg-[#111717]/90 hover:border-[#9bd9b2]/30 hover:bg-[#171f1e]"
+            } backdrop-blur-xl`}
           >
-            <span className="flex h-7 w-7 items-center justify-center rounded-full border border-[#46ec56]/55 bg-[#09120c] text-[11px] font-semibold tracking-tight text-[#46ec56]">
+            <span className="flex h-7 w-7 items-center justify-center rounded-full border border-[#bcff01]/65 bg-[#090e0d] text-[11px] font-semibold tracking-tight text-[#bcff01]">
               SS
             </span>
             <ChevronDown
-              className={`h-3.5 w-3.5 text-[#8f9c95] transition-transform duration-150 ${
-                openMenu === "profile" ? "rotate-180 text-[#e6ede8]" : ""
+              className={`h-3.5 w-3.5 text-[#8b9892] transition-transform duration-150 ${
+                openMenu === "profile" ? "rotate-180 text-[#eef2f0]" : ""
               }`}
             />
           </button>
 
-          {/* Profile Dropdown */}
           {openMenu === "profile" && (
-            <div className="absolute right-0 mt-2.5 w-68 rounded-2xl border border-white/[0.09] bg-[#0d1310]/95 p-2 shadow-[0_24px_60px_rgba(0,0,0,0.75)] backdrop-blur-xl">
-              {/* Identity Header */}
-              <div className="flex items-center gap-3 rounded-xl bg-white/[0.03] px-3 py-2.5">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#46ec56]/60 bg-[#09120c] text-xs font-semibold text-[#46ec56]">
+            <div className="absolute right-0 mt-2.5 w-68 rounded-2xl border border-[#9bd9b2]/15 bg-[#111717]/95 p-2 shadow-[0_24px_60px_rgba(0,0,0,0.8)] backdrop-blur-xl">
+              <div className="flex items-center gap-3 rounded-xl bg-[#18201f] px-3 py-2.5">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#bcff01]/65 bg-[#090e0d] text-xs font-semibold text-[#bcff01]">
                   SS
                 </div>
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
-                    <p className="truncate text-sm font-semibold text-[#f3f7f4]">
-                      Sohail Shabbir
-                    </p>
-                  </div>
-                  <p className="truncate text-[11px] text-[#8f9c95]">
+                  <p className="truncate text-sm font-semibold text-[#eef2f0]">
+                    Sohail Shabbir
+                  </p>
+                  <p className="truncate text-[11px] text-[#8b9892]">
                     Super Admin · devsohail.tech
                   </p>
                 </div>
               </div>
 
-              {/* Basic Quick Controls */}
-              <div className="mt-1.5 flex flex-col gap-0.5 border-b border-white/[0.06] pb-1.5">
+              <div className="mt-1.5 flex flex-col gap-0.5 border-b border-[#9bd9b2]/10 pb-1.5">
                 <button
                   type="button"
                   onClick={handleCopyEmail}
-                  className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs text-[#cdd7d0] transition-colors hover:bg-white/[0.05] hover:text-white"
+                  className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs text-[#cdd7d3] transition-colors hover:bg-[#1a2221] hover:text-white"
                 >
                   <span className="flex items-center gap-2.5">
-                    <User className="h-3.5 w-3.5 text-[#8f9c95]" />
+                    <User className="h-3.5 w-3.5 text-[#8b9892]" />
                     <span>sohail@devsohail.tech</span>
                   </span>
                   {copiedEmail ? (
-                    <Check className="h-3.5 w-3.5 text-[#46ec56]" />
+                    <Check className="h-3.5 w-3.5 text-[#bcff01]" />
                   ) : (
-                    <Copy className="h-3 w-3 text-[#77837c]" />
+                    <Copy className="h-3 w-3 text-[#77857f]" />
                   )}
                 </button>
 
                 <button
                   type="button"
                   onClick={onToggleUserStatus}
-                  className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs text-[#cdd7d0] transition-colors hover:bg-white/[0.05] hover:text-white"
+                  className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs text-[#cdd7d3] transition-colors hover:bg-[#1a2221] hover:text-white"
                 >
                   <span className="flex items-center gap-2.5">
-                    <Activity className="h-3.5 w-3.5 text-[#8f9c95]" />
+                    <Activity className="h-3.5 w-3.5 text-[#8b9892]" />
                     <span>Availability</span>
                   </span>
                   <span className="flex items-center gap-1.5 font-mono text-[11px]">
                     <span
                       className={`h-1.5 w-1.5 rounded-full ${
                         userStatus === "Operational"
-                          ? "bg-[#46ec56]"
+                          ? "bg-[#bcff01]"
                           : "bg-amber-400"
                       }`}
                     />
-                    <span className="text-[#9eaaa3]">{userStatus}</span>
+                    <span className="text-[#9eaba5]">{userStatus}</span>
                   </span>
                 </button>
 
                 <button
                   type="button"
                   onClick={onToggleAnimations}
-                  className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs text-[#cdd7d0] transition-colors hover:bg-white/[0.05] hover:text-white"
+                  className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs text-[#cdd7d3] transition-colors hover:bg-[#1a2221] hover:text-white"
                 >
                   <span className="flex items-center gap-2.5">
-                    <Sparkles className="h-3.5 w-3.5 text-[#8f9c95]" />
-                    <span>Background lines</span>
+                    <Sparkles className="h-3.5 w-3.5 text-[#8b9892]" />
+                    <span>Wave lines</span>
                   </span>
                   <span
                     className={`rounded-full px-2 py-0.5 font-mono text-[10px] ${
                       animationsEnabled
-                        ? "bg-[#46ec56]/15 text-[#46ec56]"
-                        : "bg-white/[0.07] text-[#8f9c95]"
+                        ? "bg-[#bcff01]/15 text-[#bcff01]"
+                        : "bg-white/[0.07] text-[#8b9892]"
                     }`}
                   >
                     {animationsEnabled ? "On" : "Paused"}
@@ -321,14 +281,13 @@ export function TopBar({
                     setOpenMenu(null);
                     onOpenSettings();
                   }}
-                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs text-[#cdd7d0] transition-colors hover:bg-white/[0.05] hover:text-white"
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs text-[#cdd7d3] transition-colors hover:bg-[#1a2221] hover:text-white"
                 >
-                  <ShieldCheck className="h-3.5 w-3.5 text-[#8f9c95]" />
-                  <span>Workspace & access</span>
+                  <ShieldCheck className="h-3.5 w-3.5 text-[#8b9892]" />
+                  <span>Workspace &amp; access</span>
                 </button>
               </div>
 
-              {/* Log out */}
               <div className="mt-1.5">
                 <button
                   type="button"
