@@ -1,0 +1,151 @@
+import { NextRequest, NextResponse } from "next/server";
+import { DEFAULT_CAMPAIGN_TYPES } from "@/config/inbox";
+import {
+  connectMailflareDomain,
+  createMailflareMailbox,
+  listMailflareDomains,
+  listMailflareMailboxes,
+  resolveMailflareConfig,
+  setupMailflareDns,
+  toPublicMailflareConfig,
+} from "@/lib/server/mailflare";
+import { mutateDb, readDb, resolveActiveUser } from "@/lib/server/store";
+
+export async function GET(request: NextRequest) {
+  const db = await readDb();
+  const config = resolveMailflareConfig(db.mailflareIntegration);
+
+  const [domainsRes, mailboxesRes] = await Promise.all([
+    listMailflareDomains(config),
+    listMailflareMailboxes(config),
+  ]);
+
+  const domains = domainsRes.data?.domains ?? [];
+  const dns = domainsRes.data?.dns ?? {};
+  const mailboxes = mailboxesRes.mailboxes;
+  const mailflareError = !domainsRes.ok
+    ? domainsRes.error
+    : !mailboxesRes.ok
+      ? mailboxesRes.error
+      : null;
+
+  const availableCampaigns = Array.from(
+    new Set([
+      ...DEFAULT_CAMPAIGN_TYPES,
+      ...(db.customCampaignTypes ?? []),
+      ...Object.values(db.domainCampaignRules ?? {}).flat(),
+    ])
+  );
+
+  return NextResponse.json({
+    domains,
+    dns,
+    mailboxes,
+    domainCampaignRules: db.domainCampaignRules,
+    availableCampaigns,
+    integration: toPublicMailflareConfig(config, request.nextUrl.origin),
+    mailflareError,
+  });
+}
+
+export async function POST(request: NextRequest) {
+  try {
+    const db = await readDb();
+    const activeUser = resolveActiveUser(db);
+    if (activeUser.role !== "Admin") {
+      return NextResponse.json(
+        { error: "Admin role is required to manage domains and custom emails" },
+        { status: 403 }
+      );
+    }
+
+    const config = resolveMailflareConfig(db.mailflareIntegration);
+    const body = (await request.json()) as {
+      action?: "create_mailbox" | "connect_domain" | "setup_dns";
+      domainId?: string;
+      localPart?: string;
+      displayName?: string;
+      type?: "personal" | "shared";
+      hostname?: string;
+      enableRouting?: boolean;
+      enableSending?: boolean;
+      replaceMxRecords?: boolean;
+      record?: "mx" | "spf" | "dkim" | "dmarc";
+    };
+
+    if (body.action === "connect_domain") {
+      const hostname = body.hostname?.trim().toLowerCase();
+      if (!hostname) {
+        return NextResponse.json(
+          { error: "Domain hostname is required" },
+          { status: 400 }
+        );
+      }
+      const res = await connectMailflareDomain(config, {
+        hostname,
+        enableRouting: body.enableRouting ?? true,
+        enableSending: body.enableSending ?? true,
+        replaceMxRecords: body.replaceMxRecords ?? false,
+      });
+      if (!res.ok) {
+        return NextResponse.json(
+          { error: res.error ?? "Failed to connect domain in Mailflare" },
+          { status: res.status || 400 }
+        );
+      }
+      await mutateDb((draft) => {
+        if (!draft.domainCampaignRules[hostname]) {
+          draft.domainCampaignRules[hostname] = [];
+        }
+      });
+      return NextResponse.json(res.data ?? { ok: true }, { status: 201 });
+    }
+
+    if (body.action === "setup_dns") {
+      if (!body.domainId || !body.record) {
+        return NextResponse.json(
+          { error: "domainId and record are required" },
+          { status: 400 }
+        );
+      }
+      const res = await setupMailflareDns(config, body.domainId, body.record);
+      if (!res.ok) {
+        return NextResponse.json(
+          { error: res.error ?? "DNS setup failed" },
+          { status: res.status || 400 }
+        );
+      }
+      return NextResponse.json(res.data ?? { ok: true });
+    }
+
+    // Default: create_mailbox
+    const localPart = body.localPart?.trim().toLowerCase();
+    if (!body.domainId || !localPart) {
+      return NextResponse.json(
+        { error: "domainId and localPart are required" },
+        { status: 400 }
+      );
+    }
+
+    const res = await createMailflareMailbox(config, {
+      domainId: body.domainId,
+      localPart,
+      displayName: body.displayName,
+      type: body.type ?? "personal",
+    });
+
+    if (!res.ok) {
+      return NextResponse.json(
+        { error: res.error ?? "Unable to create mailbox in Mailflare" },
+        { status: res.status || 400 }
+      );
+    }
+
+    return NextResponse.json(res.data ?? { ok: true }, { status: 201 });
+  } catch {
+    return NextResponse.json(
+      { error: "Invalid request payload" },
+      { status: 400 }
+    );
+  }
+}
