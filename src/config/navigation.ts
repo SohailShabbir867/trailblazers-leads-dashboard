@@ -11,6 +11,7 @@ import {
   TrendingUp,
   FileText,
   UserCog,
+  CheckSquare,
 } from "lucide-react";
 import type { NavItem, NavSectionId } from "@/types";
 
@@ -59,7 +60,6 @@ export const SIDEBAR_ITEMS: NavItem[] = [
     description: "Unified threads & AI draft replies",
     phase: "Phase 2",
     icon: Mail,
-    badge: "24",
   },
   {
     id: "queue",
@@ -67,12 +67,11 @@ export const SIDEBAR_ITEMS: NavItem[] = [
     description: "High-priority warm replies",
     phase: "Phase 3",
     icon: ListFilter,
-    badge: "4",
   },
   {
     id: "leads",
     label: "Leads",
-    description: "Verified prospects & fit scores",
+    description: "Import & manage RoomBridge Hostels and Software Services leads",
     phase: "Phase 1",
     icon: Users,
   },
@@ -100,7 +99,7 @@ export const SIDEBAR_ITEMS: NavItem[] = [
   {
     id: "mailboxes",
     label: "Mailboxes",
-    description: "Warm-up, limits & domain DNS health",
+    description: "Mailflare custom emails, domain DNS & campaign routing",
     phase: "Phase 2",
     icon: Server,
   },
@@ -112,9 +111,16 @@ export const SIDEBAR_ITEMS: NavItem[] = [
     icon: FileText,
   },
   {
+    id: "tasks",
+    label: "Tasks",
+    description: "Assign, prioritize, and track team follow-up tasks",
+    phase: "Phase 4",
+    icon: CheckSquare,
+  },
+  {
     id: "users",
     label: "Users",
-    description: "Roles, ownership & mailbox access",
+    description: "Roles (Admin, Manager, SDR), permissions & team directory",
     phase: "Phase 1",
     icon: UserCog,
   },
@@ -144,24 +150,29 @@ export const SECTION_PATHS: Record<NavSectionId, string> = {
   reports: "/reports",
   activity: "/activity",
   templates: "/templates",
+  tasks: "/tasks",
   users: "/users",
   settings: "/settings",
 };
 
 export const DYNAMIC_SECTION_SLUGS: Exclude<
   NavSectionId,
-  "home" | "dashboard" | "inbox" | "meetings"
+  | "home"
+  | "dashboard"
+  | "inbox"
+  | "leads"
+  | "meetings"
+  | "users"
+  | "tasks"
+  | "mailboxes"
 >[] = [
   "queue",
-  "leads",
   "campaigns",
   "tags",
-  "mailboxes",
   "performance",
   "reports",
   "activity",
   "templates",
-  "users",
   "settings",
 ];
 
