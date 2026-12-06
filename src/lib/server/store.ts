@@ -1,13 +1,21 @@
 import { promises as fs } from "fs";
 import path from "path";
-import { INITIAL_INBOX_THREADS } from "@/config/inbox";
+import { Pool } from "pg";
+import {
+  DEFAULT_DOMAIN_CAMPAIGN_RULES,
+  INITIAL_INBOX_THREADS,
+} from "@/config/inbox";
 import { INITIAL_TASKS, UPCOMING_MEETINGS } from "@/config/dashboard";
+import { INITIAL_TEAM_TASKS, INITIAL_USERS } from "@/config/users";
 import type {
   InboxMeeting,
   InboxTag,
   InboxThread,
   MeetingListItem,
   MeetingStatus,
+  TeamTask,
+  TeamTaskListItem,
+  WorkspaceUser,
 } from "@/types";
 
 export interface DashboardTask {
@@ -24,16 +32,99 @@ export interface UpcomingMeetingRow {
   isToday: boolean;
 }
 
+export interface MailflareIntegrationSecrets {
+  baseUrl?: string;
+  mcpUrl?: string;
+  adminApiKey?: string;
+  personalApiKey?: string;
+  webhookSecret?: string;
+}
+
 export interface LeadDeskDb {
   threads: InboxThread[];
   tasks: DashboardTask[];
   upcomingMeetings: UpcomingMeetingRow[];
   rejectedDraftCount: number;
+  users: WorkspaceUser[];
+  activeUserId: string;
+  teamTasks: TeamTask[];
+  domainCampaignRules: Record<string, string[]>;
+  customCampaignTypes: string[];
+  mailflareIntegration: MailflareIntegrationSecrets;
   updatedAt: string;
 }
 
 const DATA_DIR = path.join(process.cwd(), ".data");
 const DB_PATH = path.join(DATA_DIR, "leaddesk-db.json");
+
+const globalForDb = globalThis as unknown as {
+  __leaddeskPool?: Pool;
+  __leaddeskSchemaPromise?: Promise<void>;
+};
+
+export function isPostgresConfigured(): boolean {
+  return Boolean(process.env.DATABASE_URL?.trim());
+}
+
+function getPgPool(): Pool | null {
+  const conn = process.env.DATABASE_URL?.trim();
+  if (!conn) return null;
+  if (!globalForDb.__leaddeskPool) {
+    globalForDb.__leaddeskPool = new Pool({
+      connectionString: conn,
+      max: 10,
+    });
+  }
+  return globalForDb.__leaddeskPool;
+}
+
+async function ensurePgSchema(pool: Pool): Promise<void> {
+  if (!globalForDb.__leaddeskSchemaPromise) {
+    globalForDb.__leaddeskSchemaPromise = (async () => {
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS leaddesk_state (
+          id TEXT PRIMARY KEY,
+          data JSONB NOT NULL,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+      `);
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS leaddesk_domain_campaigns (
+          domain TEXT PRIMARY KEY,
+          campaigns JSONB NOT NULL,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+      `);
+    })();
+  }
+  await globalForDb.__leaddeskSchemaPromise;
+}
+
+export async function checkDatabaseHealth(): Promise<{
+  backend: "postgresql" | "json";
+  ok: boolean;
+  detail: string;
+}> {
+  const pool = getPgPool();
+  if (!pool) {
+    return {
+      backend: "json",
+      ok: true,
+      detail: "Local .data/leaddesk-db.json (set DATABASE_URL for PostgreSQL)",
+    };
+  }
+  try {
+    await ensurePgSchema(pool);
+    await pool.query("SELECT 1");
+    return { backend: "postgresql", ok: true, detail: "Connected (Docker Postgres)" };
+  } catch (err) {
+    return {
+      backend: "postgresql",
+      ok: false,
+      detail: err instanceof Error ? err.message : "PostgreSQL connection failed",
+    };
+  }
+}
 
 function createInitialDb(): LeadDeskDb {
   return {
@@ -41,32 +132,83 @@ function createInitialDb(): LeadDeskDb {
     tasks: structuredClone(INITIAL_TASKS),
     upcomingMeetings: structuredClone(UPCOMING_MEETINGS),
     rejectedDraftCount: 0,
+    users: structuredClone(INITIAL_USERS),
+    activeUserId: INITIAL_USERS[0]?.id ?? "usr-1",
+    teamTasks: structuredClone(INITIAL_TEAM_TASKS),
+    domainCampaignRules: structuredClone(DEFAULT_DOMAIN_CAMPAIGN_RULES),
+    customCampaignTypes: [],
+    mailflareIntegration: {},
     updatedAt: new Date().toISOString(),
+  };
+}
+
+function normalizeDb(parsed: Partial<LeadDeskDb>): LeadDeskDb {
+  const users =
+    Array.isArray(parsed.users) && parsed.users.length > 0
+      ? parsed.users
+      : structuredClone(INITIAL_USERS);
+  const activeUserId =
+    typeof parsed.activeUserId === "string" &&
+    users.some((u) => u.id === parsed.activeUserId)
+      ? parsed.activeUserId
+      : users[0]?.id ?? "usr-1";
+  return {
+    threads: Array.isArray(parsed.threads)
+      ? parsed.threads
+      : structuredClone(INITIAL_INBOX_THREADS),
+    tasks: Array.isArray(parsed.tasks)
+      ? parsed.tasks
+      : structuredClone(INITIAL_TASKS),
+    upcomingMeetings: Array.isArray(parsed.upcomingMeetings)
+      ? parsed.upcomingMeetings
+      : structuredClone(UPCOMING_MEETINGS),
+    rejectedDraftCount:
+      typeof parsed.rejectedDraftCount === "number"
+        ? parsed.rejectedDraftCount
+        : 0,
+    users,
+    activeUserId,
+    teamTasks: Array.isArray(parsed.teamTasks)
+      ? parsed.teamTasks
+      : structuredClone(INITIAL_TEAM_TASKS),
+    domainCampaignRules:
+      parsed.domainCampaignRules &&
+      typeof parsed.domainCampaignRules === "object"
+        ? parsed.domainCampaignRules
+        : structuredClone(DEFAULT_DOMAIN_CAMPAIGN_RULES),
+    customCampaignTypes: Array.isArray(parsed.customCampaignTypes)
+      ? parsed.customCampaignTypes
+      : [],
+    mailflareIntegration:
+      parsed.mailflareIntegration &&
+      typeof parsed.mailflareIntegration === "object"
+        ? parsed.mailflareIntegration
+        : {},
+    updatedAt: parsed.updatedAt ?? new Date().toISOString(),
   };
 }
 
 let writeQueue: Promise<void> = Promise.resolve();
 
 export async function readDb(): Promise<LeadDeskDb> {
+  const pool = getPgPool();
+  if (pool) {
+    await ensurePgSchema(pool);
+    const res = await pool.query<{ data: Partial<LeadDeskDb> }>(
+      "SELECT data FROM leaddesk_state WHERE id = 'primary'"
+    );
+    if (res.rows[0]?.data) {
+      return normalizeDb(res.rows[0].data);
+    }
+    const initial = createInitialDb();
+    await writeDb(initial);
+    return initial;
+  }
+
   try {
     const raw = await fs.readFile(DB_PATH, "utf-8");
     const parsed = JSON.parse(raw) as Partial<LeadDeskDb>;
-    return {
-      threads: Array.isArray(parsed.threads)
-        ? parsed.threads
-        : structuredClone(INITIAL_INBOX_THREADS),
-      tasks: Array.isArray(parsed.tasks)
-        ? parsed.tasks
-        : structuredClone(INITIAL_TASKS),
-      upcomingMeetings: Array.isArray(parsed.upcomingMeetings)
-        ? parsed.upcomingMeetings
-        : structuredClone(UPCOMING_MEETINGS),
-      rejectedDraftCount:
-        typeof parsed.rejectedDraftCount === "number"
-          ? parsed.rejectedDraftCount
-          : 0,
-      updatedAt: parsed.updatedAt ?? new Date().toISOString(),
-    };
+    return normalizeDb(parsed);
   } catch {
     const initial = createInitialDb();
     await writeDb(initial);
@@ -76,6 +218,18 @@ export async function readDb(): Promise<LeadDeskDb> {
 
 export async function writeDb(db: LeadDeskDb): Promise<void> {
   db.updatedAt = new Date().toISOString();
+  const pool = getPgPool();
+  if (pool) {
+    await ensurePgSchema(pool);
+    await pool.query(
+      `INSERT INTO leaddesk_state (id, data, updated_at)
+       VALUES ('primary', $1::jsonb, NOW())
+       ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()`,
+      [JSON.stringify(db)]
+    );
+    return;
+  }
+
   writeQueue = writeQueue.then(async () => {
     await fs.mkdir(DATA_DIR, { recursive: true });
     await fs.writeFile(DB_PATH, JSON.stringify(db, null, 2), "utf-8");
@@ -86,6 +240,46 @@ export async function writeDb(db: LeadDeskDb): Promise<void> {
 export async function mutateDb<T>(
   updater: (db: LeadDeskDb) => T | Promise<T>
 ): Promise<T> {
+  const pool = getPgPool();
+  if (pool) {
+    await ensurePgSchema(pool);
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const existingRes = await client.query<{ data: Partial<LeadDeskDb> }>(
+        "SELECT data FROM leaddesk_state WHERE id = 'primary' FOR UPDATE"
+      );
+      const db = existingRes.rows[0]?.data
+        ? normalizeDb(existingRes.rows[0].data)
+        : createInitialDb();
+      const result = await updater(db);
+      db.updatedAt = new Date().toISOString();
+      await client.query(
+        `INSERT INTO leaddesk_state (id, data, updated_at)
+         VALUES ('primary', $1::jsonb, NOW())
+         ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()`,
+        [JSON.stringify(db)]
+      );
+      for (const [domain, campaigns] of Object.entries(
+        db.domainCampaignRules
+      )) {
+        await client.query(
+          `INSERT INTO leaddesk_domain_campaigns (domain, campaigns, updated_at)
+           VALUES ($1, $2::jsonb, NOW())
+           ON CONFLICT (domain) DO UPDATE SET campaigns = EXCLUDED.campaigns, updated_at = NOW()`,
+          [domain, JSON.stringify(campaigns)]
+        );
+      }
+      await client.query("COMMIT");
+      return result;
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
   const db = await readDb();
   const result = await updater(db);
   await writeDb(db);
@@ -187,6 +381,102 @@ export function aggregateMeetings(db: LeadDeskDb, now = new Date()) {
   }));
 
   return { meetings, summary, leads, todayKey };
+}
+
+export function resolveActiveUser(db: LeadDeskDb): WorkspaceUser {
+  return (
+    db.users.find((u) => u.id === db.activeUserId) ??
+    db.users[0] ??
+    INITIAL_USERS[0]
+  );
+}
+
+export function aggregateUsers(db: LeadDeskDb) {
+  const activeUser = resolveActiveUser(db);
+  const taskCountsByUser: Record<string, { open: number; done: number }> = {};
+
+  for (const t of db.teamTasks) {
+    if (!taskCountsByUser[t.assigneeId]) {
+      taskCountsByUser[t.assigneeId] = { open: 0, done: 0 };
+    }
+    if (t.status === "complete") {
+      taskCountsByUser[t.assigneeId].done += 1;
+    } else {
+      taskCountsByUser[t.assigneeId].open += 1;
+    }
+  }
+
+  const summary = {
+    total: db.users.length,
+    admins: db.users.filter((u) => u.role === "Admin").length,
+    managers: db.users.filter((u) => u.role === "Manager").length,
+    sdrs: db.users.filter((u) => u.role === "SDR").length,
+    active: db.users.filter((u) => u.status === "Active").length,
+    openTasks: db.teamTasks.filter((t) => t.status !== "complete").length,
+  };
+
+  return {
+    users: db.users,
+    activeUser,
+    activeUserId: activeUser.id,
+    taskCountsByUser,
+    summary,
+  };
+}
+
+export function aggregateTasks(db: LeadDeskDb) {
+  const activeUser = resolveActiveUser(db);
+  const userMap = new Map(db.users.map((u) => [u.id, u]));
+
+  const priorityWeight: Record<TeamTask["priority"], number> = {
+    urgent: 0,
+    high: 1,
+    medium: 2,
+    low: 3,
+  };
+
+  const tasks: TeamTaskListItem[] = db.teamTasks.map((task) => {
+    const assignee = userMap.get(task.assigneeId) ?? db.users[0];
+    const assigner = userMap.get(task.assignedById) ?? db.users[0];
+
+    return {
+      ...task,
+      assigneeName: assignee?.name ?? "Unassigned",
+      assigneeInitials: assignee?.initials ?? "NA",
+      assigneeTone:
+        assignee?.avatarTone ?? "bg-[#232933] text-[#cbd5e1] border-slate-400/30",
+      assigneeRole: assignee?.role ?? "SDR",
+      assignedByName: assigner?.name ?? "Admin",
+    };
+  });
+
+  tasks.sort((a, b) => {
+    if (a.status === "complete" && b.status !== "complete") return 1;
+    if (a.status !== "complete" && b.status === "complete") return -1;
+    const pDiff = priorityWeight[a.priority] - priorityWeight[b.priority];
+    if (pDiff !== 0) return pDiff;
+    return a.dueDate.localeCompare(b.dueDate);
+  });
+
+  const summary = {
+    total: tasks.length,
+    todo: tasks.filter((t) => t.status === "todo").length,
+    onboarding: tasks.filter((t) => t.status === "onboarding").length,
+    inProgress: tasks.filter((t) => t.status === "in_progress").length,
+    complete: tasks.filter((t) => t.status === "complete").length,
+    highPriority: tasks.filter(
+      (t) =>
+        t.status !== "complete" &&
+        (t.priority === "high" || t.priority === "urgent")
+    ).length,
+  };
+
+  return {
+    tasks,
+    users: db.users,
+    activeUser,
+    summary,
+  };
 }
 
 /** Simple rule-based tagger matching Team Guide v2 Section 6 */
