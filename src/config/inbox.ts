@@ -14,6 +14,18 @@ export const DEFAULT_CAMPAIGN_TYPES = [
   "Software Services",
 ] as const;
 
+export const DEFAULT_LEAD_CATEGORIES = [
+  "Website Development",
+  "App Development",
+  "AI & Automation",
+  "Software & Integrations",
+  "Dashboards & CRM",
+  "Graphic Design",
+  "E-commerce Development",
+  "Website & Software",
+  "Hostel Onboarding",
+] as const;
+
 export const DEFAULT_DOMAIN_CAMPAIGN_RULES: Record<string, string[]> = {
   "roombridge.site": ["RoomBridge Hostels"],
   "devsohail.tech": ["Software Services"],

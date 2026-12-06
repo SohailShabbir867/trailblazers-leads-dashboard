@@ -16,8 +16,12 @@ import {
   X,
   Megaphone,
   Globe,
+  Tag,
 } from "lucide-react";
-import { DEFAULT_CAMPAIGN_TYPES } from "@/config/inbox";
+import {
+  DEFAULT_CAMPAIGN_TYPES,
+  DEFAULT_LEAD_CATEGORIES,
+} from "@/config/inbox";
 import type { InboxThread } from "@/types";
 
 function parseCsvText(raw: string): Array<{
@@ -27,6 +31,7 @@ function parseCsvText(raw: string): Array<{
   website?: string;
   phone?: string;
   need?: string;
+  category?: string;
   campaign?: string;
 }> {
   const lines = raw
@@ -81,7 +86,8 @@ function parseCsvText(raw: string): Array<{
   const iCompany = idxOf(["company", "hostel", "business", "org"]);
   const iWebsite = idxOf(["website", "url", "site", "domain"]);
   const iPhone = idxOf(["phone", "mobile", "tel", "whatsapp"]);
-  const iNeed = idxOf(["need", "service", "notes", "category"]);
+  const iNeed = idxOf(["need", "service", "notes"]);
+  const iCategory = idxOf(["category", "focus", "niche"]);
   const iCampaign = idxOf(["campaign", "type"]);
 
   return lines
@@ -95,6 +101,7 @@ function parseCsvText(raw: string): Array<{
         website: iWebsite >= 0 ? cols[iWebsite] : undefined,
         phone: iPhone >= 0 ? cols[iPhone] : undefined,
         need: iNeed >= 0 ? cols[iNeed] : undefined,
+        category: iCategory >= 0 ? cols[iCategory] : undefined,
         campaign: iCampaign >= 0 ? cols[iCampaign] : undefined,
       };
     })
@@ -111,11 +118,18 @@ export function LeadsPageView() {
   const [campaigns, setCampaigns] = useState<string[]>([
     ...DEFAULT_CAMPAIGN_TYPES,
   ]);
+  const [categories, setCategories] = useState<string[]>([
+    ...DEFAULT_LEAD_CATEGORIES,
+  ]);
   const [loading, setLoading] = useState(true);
 
   const [campaignFilter, setCampaignFilter] = useState<string>("All");
+  const [categoryFilter, setCategoryFilter] = useState<string>("All");
   const [searchQuery, setSearchQuery] = useState("");
   const [openCampaignRowId, setOpenCampaignRowId] = useState<string | null>(
+    null
+  );
+  const [openCategoryRowId, setOpenCategoryRowId] = useState<string | null>(
     null
   );
   const [openMailboxRowId, setOpenMailboxRowId] = useState<string | null>(null);
@@ -129,6 +143,7 @@ export function LeadsPageView() {
   const [newPhone, setNewPhone] = useState("");
   const [newWebsite, setNewWebsite] = useState("");
   const [newNeed, setNewNeed] = useState("");
+  const [newCategory, setNewCategory] = useState<string>("Website Development");
   const [newCampaign, setNewCampaign] = useState<string>("Software Services");
   const [newMailbox, setNewMailbox] = useState<string>("");
 
@@ -158,6 +173,9 @@ export function LeadsPageView() {
         if (Array.isArray(data.availableCampaigns)) {
           setCampaigns(data.availableCampaigns);
         }
+        if (Array.isArray(data.availableCategories)) {
+          setCategories(data.availableCategories);
+        }
       })
       .catch(() => {})
       .finally(() => {
@@ -174,20 +192,27 @@ export function LeadsPageView() {
       if (campaignFilter !== "All" && l.campaign !== campaignFilter) {
         return false;
       }
+      if (
+        categoryFilter !== "All" &&
+        (l.category?.trim() || "Website & Software") !== categoryFilter
+      ) {
+        return false;
+      }
       if (q) {
         const hay =
-          `${l.leadName} ${l.email} ${l.company} ${l.campaign} ${l.mailbox} ${l.need}`.toLowerCase();
+          `${l.leadName} ${l.email} ${l.company} ${l.campaign} ${l.category ?? ""} ${l.mailbox} ${l.need}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [leads, campaignFilter, searchQuery]);
+  }, [leads, campaignFilter, categoryFilter, searchQuery]);
 
   const handleUpdateLead = async (
     threadId: string,
-    patch: { campaign?: string; mailbox?: string }
+    patch: { campaign?: string; category?: string; mailbox?: string }
   ) => {
     setOpenCampaignRowId(null);
+    setOpenCategoryRowId(null);
     setOpenMailboxRowId(null);
     try {
       const res = await fetch("/api/leads", {
@@ -201,7 +226,9 @@ export function LeadsPageView() {
         showToast(
           patch.campaign
             ? `Campaign set to ${patch.campaign}`
-            : `Mailbox set to ${patch.mailbox}`
+            : patch.category
+              ? `Category set to ${patch.category}`
+              : `Mailbox set to ${patch.mailbox}`
         );
       }
     } catch {
@@ -241,6 +268,7 @@ export function LeadsPageView() {
               phone: newPhone.trim(),
               website: newWebsite.trim(),
               need: newNeed.trim(),
+              category: newCategory,
               campaign: newCampaign,
               mailbox: newMailbox || undefined,
             },
@@ -463,11 +491,46 @@ export function LeadsPageView() {
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search name, email, company..."
+            placeholder="Search name, email, company, category..."
             aria-label="Search leads"
             className="w-full rounded-xl border border-white/[0.08] bg-[#0b100f] py-1.5 pl-8 pr-3 text-xs text-[#eef2f0] placeholder:text-[#6e7d77] focus:border-[#bcff01]/45 focus:outline-none"
           />
         </div>
+      </div>
+
+      {/* Category Filter Strip */}
+      <div className="mt-2 flex flex-wrap items-center gap-1.5 rounded-xl border border-white/[0.05] bg-[#111717]/65 px-3 py-2">
+        <span className="mr-1 inline-flex items-center gap-1 text-[11px] font-medium text-[#7c8c86]">
+          <Tag className="h-3 w-3 text-[#4d9472]" />
+          Category:
+        </span>
+        {(["All", ...categories] as const).map((cat) => {
+          const count =
+            cat === "All"
+              ? leads.length
+              : leads.filter(
+                  (l) => (l.category?.trim() || "Website & Software") === cat
+                ).length;
+          if (cat !== "All" && count === 0) return null;
+          const active = categoryFilter === cat;
+          return (
+            <button
+              key={cat}
+              type="button"
+              onClick={() => setCategoryFilter(cat)}
+              className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ${
+                active
+                  ? "bg-[#10202b] text-[#7dd3fc] ring-1 ring-[#38bdf8]/40"
+                  : "bg-[#161e1d] text-[#96a49e] hover:text-white"
+              }`}
+            >
+              <span>{cat}</span>
+              <span className="rounded bg-[#0b100f] px-1 py-0.2 font-mono text-[10px] text-[#7c8c86]">
+                {count}
+              </span>
+            </button>
+          );
+        })}
       </div>
 
       {/* Leads Table */}
@@ -502,6 +565,7 @@ export function LeadsPageView() {
                 <th className="px-4 py-3 font-medium">Lead</th>
                 <th className="px-3 py-3 font-medium">Company / Hostel</th>
                 <th className="px-3 py-3 font-medium">Campaign Type</th>
+                <th className="px-3 py-3 font-medium">Category</th>
                 <th className="px-3 py-3 font-medium">Sender Mailbox</th>
                 <th className="px-3 py-3 font-medium">Stage</th>
                 <th className="px-4 py-3 text-right font-medium">Actions</th>
@@ -550,6 +614,7 @@ export function LeadsPageView() {
                           setOpenCampaignRowId((p) =>
                             p === lead.id ? null : lead.id
                           );
+                          setOpenCategoryRowId(null);
                           setOpenMailboxRowId(null);
                         }}
                         className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium ${
@@ -588,6 +653,50 @@ export function LeadsPageView() {
                     </div>
                   </td>
 
+                  {/* Category Column */}
+                  <td className="px-3 py-3">
+                    <div className="relative inline-block">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpenCategoryRowId((p) =>
+                            p === lead.id ? null : lead.id
+                          );
+                          setOpenCampaignRowId(null);
+                          setOpenMailboxRowId(null);
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#0b100f] px-2.5 py-1 text-[11px] font-medium text-[#cdd7d3] hover:border-[#38bdf8]/40"
+                      >
+                        <Tag className="h-3 w-3 text-[#38bdf8]" />
+                        <span>{lead.category || "Website & Software"}</span>
+                        <ChevronDown className="h-3 w-3 opacity-75" />
+                      </button>
+
+                      {openCategoryRowId === lead.id && (
+                        <div className="absolute left-0 z-30 mt-1 max-h-56 w-52 overflow-y-auto rounded-xl border border-[#9bd9b2]/20 bg-[#0d1312] p-1 shadow-2xl">
+                          {categories.map((cat) => (
+                            <button
+                              key={cat}
+                              type="button"
+                              onClick={() =>
+                                handleUpdateLead(lead.id, { category: cat })
+                              }
+                              className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs ${
+                                (lead.category || "Website & Software") === cat
+                                  ? "bg-[#10202b] font-semibold text-[#7dd3fc]"
+                                  : "text-[#cdd7d3] hover:bg-[#17201e]"
+                              }`}
+                            >
+                              <span className="truncate">{cat}</span>
+                              {(lead.category || "Website & Software") ===
+                                cat && <Check className="h-3 w-3 shrink-0" />}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </td>
+
                   {/* Sender Mailbox Column */}
                   <td className="px-3 py-3">
                     <div className="relative inline-block">
@@ -597,6 +706,7 @@ export function LeadsPageView() {
                           setOpenMailboxRowId((p) =>
                             p === lead.id ? null : lead.id
                           );
+                          setOpenCategoryRowId(null);
                           setOpenCampaignRowId(null);
                         }}
                         className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#0b100f] px-2.5 py-1 font-mono text-[11px] text-[#9bd9b2] hover:border-[#bcff01]/40"
@@ -739,6 +849,23 @@ export function LeadsPageView() {
                 placeholder="Need (e.g. Hostel registration or Custom app)"
                 className="w-full rounded-xl border border-white/[0.08] bg-[#0b100f] px-3 py-2 text-[#eef2f0] focus:border-[#bcff01]/45 focus:outline-none"
               />
+
+              <div>
+                <span className="mb-1 block text-[11px] text-[#8b9892]">
+                  Service Category
+                </span>
+                <select
+                  value={newCategory}
+                  onChange={(e) => setNewCategory(e.target.value)}
+                  className="w-full rounded-xl border border-white/[0.08] bg-[#0b100f] px-3 py-2 text-xs text-[#eef2f0] focus:border-[#bcff01]/45 focus:outline-none"
+                >
+                  {categories.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
               <div>
                 <span className="mb-1 block text-[11px] text-[#8b9892]">

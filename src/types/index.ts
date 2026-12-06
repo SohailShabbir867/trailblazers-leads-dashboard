@@ -235,6 +235,7 @@ export interface InboxThread {
   website: string;
   linkedin: string;
   need: string;
+  category?: string;
   campaign: string;
   mailbox: string;
   owner: string;

@@ -10,6 +10,7 @@ export async function PATCH(
     const body = (await request.json()) as {
       unread?: boolean;
       campaign?: string;
+      category?: string;
       mailbox?: string;
       stage?: string;
     };
@@ -22,6 +23,9 @@ export async function PATCH(
       }
       if (body.campaign?.trim()) {
         target.campaign = body.campaign.trim();
+      }
+      if (body.category?.trim()) {
+        target.category = body.category.trim();
       }
       if (body.mailbox?.trim()) {
         target.mailbox = body.mailbox.trim().toLowerCase();

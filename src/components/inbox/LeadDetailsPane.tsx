@@ -177,6 +177,16 @@ export function LeadDetailsPane({
           </a>
         </div>
 
+        {thread.category && (
+          <div className="grid grid-cols-[82px_1fr] items-center gap-2">
+            <span className="text-[#75847e]">Category</span>
+            <span className="inline-flex w-fit items-center gap-1 rounded-md border border-[#38bdf8]/30 bg-[#10202b] px-2 py-0.5 text-[11px] font-medium text-[#7dd3fc]">
+              <Tag className="h-3 w-3 shrink-0" />
+              <span className="truncate">{thread.category}</span>
+            </span>
+          </div>
+        )}
+
         <div className="grid grid-cols-[82px_1fr] items-center gap-2">
           <span className="text-[#75847e]">Need</span>
           <span className="flex items-center gap-1.5 truncate text-[#d6e2dc]">

@@ -1,5 +1,8 @@
 import { connection, NextRequest, NextResponse } from "next/server";
-import { DEFAULT_CAMPAIGN_TYPES } from "@/config/inbox";
+import {
+  DEFAULT_CAMPAIGN_TYPES,
+  DEFAULT_LEAD_CATEGORIES,
+} from "@/config/inbox";
 import {
   listMailflareMailboxes,
   resolveMailflareConfig,
@@ -16,6 +19,7 @@ interface LeadImportItem {
   website?: string;
   linkedin?: string;
   need?: string;
+  category?: string;
   campaign?: string;
   mailbox?: string;
   stage?: string;
@@ -86,17 +90,35 @@ export async function GET() {
     ])
   );
 
+  const availableCategories = Array.from(
+    new Set([
+      ...DEFAULT_LEAD_CATEGORIES,
+      ...db.threads
+        .map((t) => t.category?.trim())
+        .filter((c): c is string => Boolean(c)),
+    ])
+  );
+
   return NextResponse.json({
     leads: db.threads,
     mailboxes,
     domainCampaignRules: db.domainCampaignRules,
     availableCampaigns,
+    availableCategories,
     summary: {
       total: db.threads.length,
       byCampaign: Object.fromEntries(
         availableCampaigns.map((c) => [
           c,
           db.threads.filter((t) => t.campaign === c).length,
+        ])
+      ),
+      byCategory: Object.fromEntries(
+        availableCategories.map((cat) => [
+          cat,
+          db.threads.filter(
+            (t) => (t.category?.trim() || "Uncategorized") === cat
+          ).length,
         ])
       ),
     },
@@ -165,6 +187,11 @@ export async function POST(request: NextRequest) {
             (campaign === "RoomBridge Hostels"
               ? "Hostel registration on RoomBridge"
               : "Website, software, app or design service"),
+          category:
+            item.category?.trim() ||
+            (campaign === "RoomBridge Hostels"
+              ? "Hostel Onboarding"
+              : "Website & Software"),
           campaign,
           mailbox,
           owner: activeUser.name,
@@ -208,6 +235,7 @@ export async function PATCH(request: NextRequest) {
     const body = (await request.json()) as {
       threadId?: string;
       campaign?: string;
+      category?: string;
       mailbox?: string;
       stage?: string;
       need?: string;
@@ -243,6 +271,7 @@ export async function PATCH(request: NextRequest) {
       if (body.mailbox?.trim()) {
         target.mailbox = body.mailbox.trim().toLowerCase();
       }
+      if (body.category?.trim()) target.category = body.category.trim();
       if (body.stage?.trim()) target.stage = body.stage.trim();
       if (body.need?.trim()) target.need = body.need.trim();
       if (body.company?.trim()) target.company = body.company.trim();
