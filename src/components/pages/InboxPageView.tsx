@@ -2,8 +2,10 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Mail, ChevronDown, Tag, Check } from "lucide-react";
+import { Mail, ChevronDown, Tag, Check, Megaphone } from "lucide-react";
 import {
+  DEFAULT_CAMPAIGN_TYPES,
+  DEFAULT_DOMAIN_CAMPAIGN_RULES,
   INITIAL_INBOX_THREADS,
   INBOX_MAILBOX_FILTERS,
   INBOX_TAG_FILTERS,
@@ -19,11 +21,26 @@ export function InboxPageView() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const requestedThreadId = searchParams.get("threadId");
+  const requestedMailbox = searchParams.get("mailbox");
   const { setInboxUnreadCount } = useWorkspace();
   const [threads, setThreads] = useState<InboxThread[]>(INITIAL_INBOX_THREADS);
-  const [mailboxFilter, setMailboxFilter] =
-    useState<MailboxFilter>("All mailboxes");
+  const [mailboxList, setMailboxList] = useState<string[]>(() =>
+    INBOX_MAILBOX_FILTERS.filter((m) => m !== "All mailboxes")
+  );
+  const [domainCampaignRules, setDomainCampaignRules] = useState<
+    Record<string, string[]>
+  >(DEFAULT_DOMAIN_CAMPAIGN_RULES);
+  const [availableCampaigns, setAvailableCampaigns] = useState<string[]>([
+    ...DEFAULT_CAMPAIGN_TYPES,
+  ]);
+  const [deliveryToast, setDeliveryToast] = useState<string | null>(null);
+
+  const [mailboxFilter, setMailboxFilter] = useState<MailboxFilter>(
+    () => requestedMailbox || "All mailboxes"
+  );
   const [mailboxOpen, setMailboxOpen] = useState(false);
+  const [campaignFilter, setCampaignFilter] = useState<string>("All campaigns");
+  const [campaignOpen, setCampaignOpen] = useState(false);
   const [tagFilter, setTagFilter] = useState<"All" | InboxTag>("All");
   const [tagOpen, setTagOpen] = useState(false);
   const [unreadOnly, setUnreadOnly] = useState(false);
@@ -34,20 +51,42 @@ export function InboxPageView() {
 
   const filterBarRef = useRef<HTMLDivElement>(null);
 
-  // Sync threads from backend API on mount
+  const showDeliveryToast = (msg: string) => {
+    setDeliveryToast(msg);
+    setTimeout(() => setDeliveryToast(null), 3200);
+  };
+
+  // Sync threads, Mailflare mailboxes & domain-to-campaign rules on mount
   useEffect(() => {
     let cancelled = false;
     fetch("/api/inbox", { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
-      .then((data: { threads?: InboxThread[]; unreadCount?: number } | null) => {
-        if (cancelled || !data) return;
-        if (Array.isArray(data.threads)) {
-          setThreads(data.threads);
-          setInboxUnreadCount(
-            data.threads.filter((t) => t.unread).length
-          );
+      .then(
+        (
+          data: {
+            threads?: InboxThread[];
+            unreadCount?: number;
+            mailboxes?: string[];
+            domainCampaignRules?: Record<string, string[]>;
+            availableCampaigns?: string[];
+          } | null
+        ) => {
+          if (cancelled || !data) return;
+          if (Array.isArray(data.threads)) {
+            setThreads(data.threads);
+            setInboxUnreadCount(data.threads.filter((t) => t.unread).length);
+          }
+          if (Array.isArray(data.mailboxes) && data.mailboxes.length > 0) {
+            setMailboxList(data.mailboxes);
+          }
+          if (data.domainCampaignRules) {
+            setDomainCampaignRules(data.domainCampaignRules);
+          }
+          if (Array.isArray(data.availableCampaigns)) {
+            setAvailableCampaigns(data.availableCampaigns);
+          }
         }
-      })
+      )
       .catch(() => {
         // Keep initial fallback threads if offline
       });
@@ -68,6 +107,7 @@ export function InboxPageView() {
         !filterBarRef.current.contains(e.target as Node)
       ) {
         setMailboxOpen(false);
+        setCampaignOpen(false);
         setTagOpen(false);
       }
     }
@@ -75,18 +115,60 @@ export function InboxPageView() {
     return () => document.removeEventListener("mousedown", handleOutside);
   }, []);
 
+  const activeDomain =
+    mailboxFilter !== "All mailboxes"
+      ? mailboxFilter.split("@")[1]?.toLowerCase() ?? ""
+      : "";
+
+  const activeDomainAllowedCampaigns = activeDomain
+    ? domainCampaignRules[activeDomain]
+    : undefined;
+
+  const mailboxOptions = useMemo(() => {
+    const merged = Array.from(
+      new Set([...mailboxList, ...threads.map((t) => t.mailbox)])
+    );
+    return ["All mailboxes", ...merged];
+  }, [mailboxList, threads]);
+
+  const campaignOptions = useMemo(() => {
+    if (
+      Array.isArray(activeDomainAllowedCampaigns) &&
+      activeDomainAllowedCampaigns.length > 0
+    ) {
+      return ["All campaigns", ...activeDomainAllowedCampaigns];
+    }
+    return ["All campaigns", ...availableCampaigns];
+  }, [activeDomainAllowedCampaigns, availableCampaigns]);
+
+  // Scope mailbox AND automatically enforce domain's related campaigns only
   const mailboxScoped = useMemo(() => {
     if (mailboxFilter === "All mailboxes") return threads;
-    return threads.filter((t) => t.mailbox === mailboxFilter);
-  }, [threads, mailboxFilter]);
+    return threads.filter((t) => {
+      if (t.mailbox !== mailboxFilter) return false;
+      if (
+        Array.isArray(activeDomainAllowedCampaigns) &&
+        activeDomainAllowedCampaigns.length > 0 &&
+        !activeDomainAllowedCampaigns.includes(t.campaign)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [threads, mailboxFilter, activeDomainAllowedCampaigns]);
+
+  const campaignScoped = useMemo(() => {
+    if (campaignFilter === "All campaigns") return mailboxScoped;
+    return mailboxScoped.filter((t) => t.campaign === campaignFilter);
+  }, [mailboxScoped, campaignFilter]);
 
   const filteredThreads = useMemo(() => {
-    return mailboxScoped.filter((t) => {
+    return campaignScoped.filter((t) => {
       if (tagFilter !== "All" && t.tag !== tagFilter) return false;
       if (unreadOnly && !t.unread) return false;
       return true;
     });
-  }, [mailboxScoped, tagFilter, unreadOnly]);
+  }, [campaignScoped, tagFilter, unreadOnly]);
 
   const effectiveThreadId = requestedThreadId ?? selectedThreadId;
 
@@ -103,8 +185,8 @@ export function InboxPageView() {
     INBOX_TAG_FILTERS.find((t) => t.id === tagFilter) ?? INBOX_TAG_FILTERS[0];
   const activeTagCount =
     tagFilter === "All"
-      ? mailboxScoped.length
-      : mailboxScoped.filter((t) => t.tag === tagFilter).length;
+      ? campaignScoped.length
+      : campaignScoped.filter((t) => t.tag === tagFilter).length;
 
   const replaceThread = (updated: InboxThread) => {
     setThreads((prev) =>
@@ -142,8 +224,18 @@ export function InboxPageView() {
         }
       );
       if (res.ok) {
-        const data = (await res.json()) as { thread?: InboxThread };
+        const data = (await res.json()) as {
+          thread?: InboxThread;
+          delivery?: { sent: boolean; mode: string; error?: string };
+        };
         if (data.thread) replaceThread(data.thread);
+        if (data.delivery) {
+          showDeliveryToast(
+            data.delivery.sent
+              ? "Dispatched via Mailflare"
+              : data.delivery.error ?? "Saved locally"
+          );
+        }
       }
     } catch {
       // Fallback error ignored in UI
@@ -165,8 +257,18 @@ export function InboxPageView() {
         }
       );
       if (res.ok) {
-        const data = (await res.json()) as { thread?: InboxThread };
+        const data = (await res.json()) as {
+          thread?: InboxThread;
+          delivery?: { sent: boolean; mode: string; error?: string };
+        };
         if (data.thread) replaceThread(data.thread);
+        if (data.delivery) {
+          showDeliveryToast(
+            data.delivery.sent
+              ? "Dispatched via Mailflare"
+              : data.delivery.error ?? "Saved locally"
+          );
+        }
       }
     } catch {
       // Fallback ignored
@@ -184,8 +286,18 @@ export function InboxPageView() {
         }
       );
       if (res.ok) {
-        const data = (await res.json()) as { thread?: InboxThread };
+        const data = (await res.json()) as {
+          thread?: InboxThread;
+          delivery?: { sent: boolean; mode: string; error?: string };
+        };
         if (data.thread) replaceThread(data.thread);
+        if (data.delivery) {
+          showDeliveryToast(
+            data.delivery.sent
+              ? "Dispatched via Mailflare"
+              : data.delivery.error ?? "Saved locally"
+          );
+        }
       }
     } catch {
       // Fallback ignored
@@ -203,8 +315,18 @@ export function InboxPageView() {
         }
       );
       if (res.ok) {
-        const data = (await res.json()) as { thread?: InboxThread };
+        const data = (await res.json()) as {
+          thread?: InboxThread;
+          delivery?: { sent: boolean; mode: string; error?: string };
+        };
         if (data.thread) replaceThread(data.thread);
+        if (data.delivery) {
+          showDeliveryToast(
+            data.delivery.sent
+              ? "Dispatched via Mailflare"
+              : data.delivery.error ?? "Saved locally"
+          );
+        }
       }
     } catch {
       // Fallback ignored
@@ -225,8 +347,18 @@ export function InboxPageView() {
         }
       );
       if (res.ok) {
-        const data = (await res.json()) as { thread?: InboxThread };
+        const data = (await res.json()) as {
+          thread?: InboxThread;
+          delivery?: { sent: boolean; mode: string; error?: string };
+        };
         if (data.thread) replaceThread(data.thread);
+        if (data.delivery) {
+          showDeliveryToast(
+            data.delivery.sent
+              ? "Dispatched via Mailflare"
+              : data.delivery.error ?? "Saved locally"
+          );
+        }
       }
     } catch {
       // Fallback ignored
@@ -247,8 +379,18 @@ export function InboxPageView() {
         }
       );
       if (res.ok) {
-        const data = (await res.json()) as { thread?: InboxThread };
+        const data = (await res.json()) as {
+          thread?: InboxThread;
+          delivery?: { sent: boolean; mode: string; error?: string };
+        };
         if (data.thread) replaceThread(data.thread);
+        if (data.delivery) {
+          showDeliveryToast(
+            data.delivery.sent
+              ? "Dispatched via Mailflare"
+              : data.delivery.error ?? "Saved locally"
+          );
+        }
       }
     } catch {
       // Fallback ignored
@@ -266,8 +408,41 @@ export function InboxPageView() {
         }
       );
       if (res.ok) {
+        const data = (await res.json()) as {
+          thread?: InboxThread;
+          delivery?: { sent: boolean; mode: string; error?: string };
+        };
+        if (data.thread) replaceThread(data.thread);
+        if (data.delivery) {
+          showDeliveryToast(
+            data.delivery.sent
+              ? "Dispatched via Mailflare"
+              : data.delivery.error ?? "Saved locally"
+          );
+        }
+      }
+    } catch {
+      // Fallback ignored
+    }
+  };
+
+  const handleChangeLeadCampaign = async (
+    threadId: string,
+    campaign: string
+  ) => {
+    try {
+      const res = await fetch(
+        `/api/inbox/${encodeURIComponent(threadId)}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ campaign }),
+        }
+      );
+      if (res.ok) {
         const data = (await res.json()) as { thread?: InboxThread };
         if (data.thread) replaceThread(data.thread);
+        showDeliveryToast(`Campaign updated to ${campaign}`);
       }
     } catch {
       // Fallback ignored
@@ -287,6 +462,7 @@ export function InboxPageView() {
             type="button"
             onClick={() => {
               setMailboxOpen((p) => !p);
+              setCampaignOpen(false);
               setTagOpen(false);
             }}
             aria-expanded={mailboxOpen}
@@ -305,12 +481,24 @@ export function InboxPageView() {
           </button>
 
           {mailboxOpen && (
-            <div className="absolute left-0 z-30 mt-1.5 w-56 rounded-xl border border-[#9bd9b2]/18 bg-[#111717]/98 p-1.5 shadow-2xl backdrop-blur-xl">
-              {INBOX_MAILBOX_FILTERS.map((mb) => {
+            <div className="absolute left-0 z-30 mt-1.5 w-72 rounded-xl border border-[#9bd9b2]/18 bg-[#111717]/98 p-1.5 shadow-2xl backdrop-blur-xl">
+              {mailboxOptions.map((mb) => {
+                const dom = mb !== "All mailboxes" ? mb.split("@")[1] : "";
+                const domRules = dom ? domainCampaignRules[dom] : undefined;
                 const count =
                   mb === "All mailboxes"
                     ? threads.length
-                    : threads.filter((t) => t.mailbox === mb).length;
+                    : threads.filter((t) => {
+                        if (t.mailbox !== mb) return false;
+                        if (
+                          Array.isArray(domRules) &&
+                          domRules.length > 0 &&
+                          !domRules.includes(t.campaign)
+                        ) {
+                          return false;
+                        }
+                        return true;
+                      }).length;
                 const selected = mailboxFilter === mb;
                 return (
                   <button
@@ -318,6 +506,7 @@ export function InboxPageView() {
                     type="button"
                     onClick={() => {
                       setMailboxFilter(mb);
+                      setCampaignFilter("All campaigns");
                       setMailboxOpen(false);
                     }}
                     className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs ${
@@ -326,8 +515,73 @@ export function InboxPageView() {
                         : "text-[#cdd7d3] hover:bg-[#1a2221]"
                     }`}
                   >
-                    <span className="truncate">{mb}</span>
-                    <span className="flex items-center gap-1.5 font-mono text-[10px] opacity-85">
+                    <div className="min-w-0 pr-2">
+                      <p className="truncate font-medium">{mb}</p>
+                      {domRules && domRules.length > 0 && (
+                        <p className="truncate text-[10px] text-[#7c8c86]">
+                          {domRules.join(", ")}
+                        </p>
+                      )}
+                    </div>
+                    <span className="flex shrink-0 items-center gap-1.5 font-mono text-[10px] opacity-85">
+                      {count}
+                      {selected && <Check className="h-3 w-3" />}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Campaign Selector Dropdown (automatically scoped to active mailbox domain) */}
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => {
+              setCampaignOpen((p) => !p);
+              setMailboxOpen(false);
+              setTagOpen(false);
+            }}
+            aria-expanded={campaignOpen}
+            className="inline-flex items-center gap-2 rounded-xl border border-white/[0.1] bg-[#111717] px-3 py-1.5 text-xs font-medium text-[#eef2f0] transition-colors hover:border-[#bcff01]/45"
+          >
+            <Megaphone className="h-3.5 w-3.5 text-[#38bdf8]" />
+            <span>{campaignFilter}</span>
+            <span className="rounded-full bg-[#1a2422] px-1.5 py-0.5 font-mono text-[10px] text-[#7dd3fc]">
+              {campaignScoped.length}
+            </span>
+            <ChevronDown
+              className={`h-3.5 w-3.5 text-[#8b9892] transition-transform ${
+                campaignOpen ? "rotate-180" : ""
+              }`}
+            />
+          </button>
+
+          {campaignOpen && (
+            <div className="absolute left-0 z-30 mt-1.5 w-60 rounded-xl border border-[#9bd9b2]/18 bg-[#111717]/98 p-1.5 shadow-2xl backdrop-blur-xl">
+              {campaignOptions.map((camp) => {
+                const count =
+                  camp === "All campaigns"
+                    ? mailboxScoped.length
+                    : mailboxScoped.filter((t) => t.campaign === camp).length;
+                const selected = campaignFilter === camp;
+                return (
+                  <button
+                    key={camp}
+                    type="button"
+                    onClick={() => {
+                      setCampaignFilter(camp);
+                      setCampaignOpen(false);
+                    }}
+                    className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs ${
+                      selected
+                        ? "bg-[#2a4c3c]/60 text-[#bcff01]"
+                        : "text-[#cdd7d3] hover:bg-[#1a2221]"
+                    }`}
+                  >
+                    <span className="truncate">{camp}</span>
+                    <span className="flex shrink-0 items-center gap-1.5 font-mono text-[10px] opacity-85">
                       {count}
                       {selected && <Check className="h-3 w-3" />}
                     </span>
@@ -345,6 +599,7 @@ export function InboxPageView() {
             onClick={() => {
               setTagOpen((p) => !p);
               setMailboxOpen(false);
+              setCampaignOpen(false);
             }}
             aria-expanded={tagOpen}
             className="inline-flex items-center gap-2 rounded-xl border border-white/[0.1] bg-[#111717] px-3 py-1.5 text-xs font-medium text-[#eef2f0] transition-colors hover:border-[#bcff01]/45"
@@ -375,8 +630,8 @@ export function InboxPageView() {
               {INBOX_TAG_FILTERS.map((tag) => {
                 const count =
                   tag.id === "All"
-                    ? mailboxScoped.length
-                    : mailboxScoped.filter((t) => t.tag === tag.id).length;
+                    ? campaignScoped.length
+                    : campaignScoped.filter((t) => t.tag === tag.id).length;
                 const selected = tagFilter === tag.id;
                 return (
                   <button
@@ -415,6 +670,18 @@ export function InboxPageView() {
             </div>
           )}
         </div>
+
+        {activeDomainAllowedCampaigns && activeDomainAllowedCampaigns.length > 0 && (
+          <span className="rounded-lg border border-[#38bdf8]/25 bg-[#10202b] px-2.5 py-1 font-mono text-[10.5px] text-[#7dd3fc]">
+            {activeDomain}: {activeDomainAllowedCampaigns.join(", ")}
+          </span>
+        )}
+
+        {deliveryToast && (
+          <span className="ml-auto rounded-lg border border-[#bcff01]/35 bg-[#192b1e] px-2.5 py-1 font-mono text-[10.5px] text-[#bcff01]">
+            {deliveryToast}
+          </span>
+        )}
       </div>
 
       {/* 3-Pane Workspace */}
@@ -427,7 +694,7 @@ export function InboxPageView() {
           onSelectThread={handleSelectThread}
         />
 
-        {activeThread && (
+        {activeThread ? (
           <>
             <ThreadViewPane
               thread={activeThread}
@@ -444,11 +711,41 @@ export function InboxPageView() {
             {showLeadDetails && (
               <LeadDetailsPane
                 thread={activeThread}
+                availableCampaigns={availableCampaigns}
+                onChangeCampaign={handleChangeLeadCampaign}
                 onSaveExtractedContact={handleSaveExtractedContact}
                 onAddNote={handleAddNote}
               />
             )}
           </>
+        ) : (
+          <div className="flex flex-col items-center justify-center rounded-xl border border-white/[0.06] bg-[#111717]/90 p-8 text-center lg:col-span-8 xl:col-span-9">
+            <Mail className="h-9 w-9 text-[#4d9472]" strokeWidth={1.6} />
+            <h2 className="mt-3 text-sm font-semibold text-white">
+              No conversations in Inbox yet
+            </h2>
+            <p className="mt-1 max-w-md text-xs text-[#8b9892]">
+              Import your RoomBridge Hostels (`roombridge.site`) or Software
+              Services (`devsohail.tech`) leads, or adjust mailbox/campaign
+              filters above.
+            </p>
+            <div className="mt-4 flex flex-wrap justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => router.push("/leads")}
+                className="rounded-xl bg-[#d6feb8] px-4 py-2 text-xs font-semibold text-[#050908] hover:bg-[#bcff01]"
+              >
+                Import / Manage Leads
+              </button>
+              <button
+                type="button"
+                onClick={() => router.push("/mailboxes")}
+                className="rounded-xl border border-white/[0.1] bg-[#171f1e] px-4 py-2 text-xs font-medium text-[#cdd7d3] hover:border-[#bcff01]/40 hover:text-white"
+              >
+                Configure Mailflare Domains
+              </button>
+            </div>
+          </div>
         )}
       </div>
     </div>

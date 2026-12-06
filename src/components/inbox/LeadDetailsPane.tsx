@@ -18,6 +18,7 @@ import {
   Send,
   Calendar,
   ExternalLink,
+  ChevronDown,
 } from "lucide-react";
 import type { InboxThread } from "@/types";
 import { INBOX_TAG_STYLE } from "./tagStyles";
@@ -31,17 +32,22 @@ function normalizeExternalUrl(raw?: string): string | null {
 
 interface LeadDetailsPaneProps {
   thread: InboxThread;
+  availableCampaigns?: string[];
+  onChangeCampaign?: (threadId: string, campaign: string) => void;
   onSaveExtractedContact: (threadId: string, contactId: string) => void;
   onAddNote: (threadId: string, noteText: string) => void;
 }
 
 export function LeadDetailsPane({
   thread,
+  availableCampaigns = ["RoomBridge Hostels", "Software Services"],
+  onChangeCampaign,
   onSaveExtractedContact,
   onAddNote,
 }: LeadDetailsPaneProps) {
   const [addingNote, setAddingNote] = useState(false);
   const [noteDraft, setNoteDraft] = useState("");
+  const [campaignMenuOpen, setCampaignMenuOpen] = useState(false);
 
   const tagStyle = INBOX_TAG_STYLE[thread.tag];
   const unsavedContacts = thread.extractedContacts.filter((c) => !c.saved);
@@ -104,12 +110,52 @@ export function LeadDetailsPane({
 
       {/* Metadata Table */}
       <div className="mt-4 flex flex-col gap-2.5 border-b border-white/[0.06] pb-4 text-xs">
-        <div className="grid grid-cols-[82px_1fr] items-center gap-2">
+        <div className="relative grid grid-cols-[82px_1fr] items-center gap-2">
           <span className="text-[#75847e]">Campaign</span>
-          <span className="flex items-center gap-1.5 truncate text-[#d6e2dc]">
-            <Megaphone className="h-3.5 w-3.5 shrink-0 text-[#75847e]" />
-            <span className="truncate">{thread.campaign}</span>
-          </span>
+          {onChangeCampaign ? (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setCampaignMenuOpen((p) => !p)}
+                className="flex w-full items-center justify-between gap-1.5 rounded-md border border-white/[0.08] bg-[#0b100f] px-2 py-1 text-left text-[#d6e2dc] hover:border-[#bcff01]/40"
+              >
+                <span className="flex min-w-0 items-center gap-1.5 truncate">
+                  <Megaphone className="h-3.5 w-3.5 shrink-0 text-[#bcff01]" />
+                  <span className="truncate">{thread.campaign}</span>
+                </span>
+                <ChevronDown className="h-3 w-3 shrink-0 text-[#7c8c86]" />
+              </button>
+              {campaignMenuOpen && (
+                <div className="absolute left-0 right-0 z-30 mt-1 rounded-xl border border-[#9bd9b2]/20 bg-[#0d1312] p-1 shadow-2xl">
+                  {availableCampaigns.map((camp) => (
+                    <button
+                      key={camp}
+                      type="button"
+                      onClick={() => {
+                        onChangeCampaign(thread.id, camp);
+                        setCampaignMenuOpen(false);
+                      }}
+                      className={`flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-xs ${
+                        thread.campaign === camp
+                          ? "bg-[#2a4c3c]/70 font-semibold text-[#bcff01]"
+                          : "text-[#cdd7d3] hover:bg-[#17201e]"
+                      }`}
+                    >
+                      <span className="truncate">{camp}</span>
+                      {thread.campaign === camp && (
+                        <Check className="h-3 w-3 shrink-0" />
+                      )}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : (
+            <span className="flex items-center gap-1.5 truncate text-[#d6e2dc]">
+              <Megaphone className="h-3.5 w-3.5 shrink-0 text-[#75847e]" />
+              <span className="truncate">{thread.campaign}</span>
+            </span>
+          )}
         </div>
 
         <div className="grid grid-cols-[82px_1fr] items-center gap-2">

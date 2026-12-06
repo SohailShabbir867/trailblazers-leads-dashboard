@@ -1,28 +1,112 @@
+import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
+import { resolveMailflareConfig } from "@/lib/server/mailflare";
 import {
   classifyInboundReply,
   extractSignatureContacts,
   mutateDb,
+  readDb,
 } from "@/lib/server/store";
 
+function parseEmailAddress(raw?: string): { email?: string; name?: string } {
+  if (!raw) return {};
+  const angleMatch = raw.match(/^\s*"?([^"<]+?)"?\s*<([^>]+)>\s*$/);
+  if (angleMatch) {
+    return {
+      name: angleMatch[1].trim(),
+      email: angleMatch[2].trim().toLowerCase(),
+    };
+  }
+  return { email: raw.trim().toLowerCase() };
+}
+
+function verifyWebhookRequest(
+  request: NextRequest,
+  rawBody: string,
+  secret: string
+): boolean {
+  if (!secret) return true;
+
+  const headerSecret = request.headers.get("x-webhook-secret")?.trim();
+  if (headerSecret && headerSecret === secret) return true;
+
+  const auth = request.headers.get("authorization")?.trim();
+  if (auth === `Bearer ${secret}`) return true;
+
+  const sig =
+    request.headers.get("x-mailflare-signature")?.trim() ||
+    request.headers.get("x-signature")?.trim();
+  if (sig) {
+    const cleanSig = sig.replace(/^sha256=/i, "").toLowerCase();
+    const expected = crypto
+      .createHmac("sha256", secret)
+      .update(rawBody)
+      .digest("hex")
+      .toLowerCase();
+    if (cleanSig === expected) return true;
+  }
+
+  return false;
+}
+
 /**
- * Inbound email webhook endpoint (for Cloudflare Email Worker -> App API).
- * Automatically routes to lead owner, applies keyword tagging, extracts signature contacts,
- * and creates a pending AI draft unless unsubscribed/suppressed.
+ * Inbound email webhook endpoint (Mailflare webhook & Cloudflare Email Worker).
+ * Verifies webhook secret when configured, routes by domain-to-campaign rules,
+ * classifies reply intent, extracts signature contacts, and generates an AI draft.
  */
 export async function POST(request: NextRequest) {
   try {
-    const payload = (await request.json()) as {
+    const rawBody = await request.text();
+    const snapshot = await readDb();
+    const config = resolveMailflareConfig(snapshot.mailflareIntegration);
+
+    if (!verifyWebhookRequest(request, rawBody, config.webhookSecret)) {
+      return NextResponse.json(
+        { error: "Invalid webhook signature or secret" },
+        { status: 401 }
+      );
+    }
+
+    const rawJson = JSON.parse(rawBody) as {
+      event?: string;
       fromName?: string;
       fromEmail?: string;
       toMailbox?: string;
       subject?: string;
       body?: string;
+      text?: string;
+      data?: {
+        from?: string;
+        to?: string | string[];
+        subject?: string;
+        text?: string;
+        body?: string;
+      };
     };
 
-    const fromEmail = payload.fromEmail?.trim().toLowerCase();
-    const toMailbox = payload.toMailbox?.trim().toLowerCase() ?? "sales@devsohail.tech";
-    const bodyText = payload.body?.trim();
+    // Support both direct Lead Desk JSON and Mailflare `email.received` event envelopes
+    const parsedFrom = parseEmailAddress(rawJson.data?.from);
+    const rawTo = Array.isArray(rawJson.data?.to)
+      ? rawJson.data?.to[0]
+      : rawJson.data?.to;
+    const parsedTo = parseEmailAddress(rawTo);
+
+    const fromEmail =
+      rawJson.fromEmail?.trim().toLowerCase() || parsedFrom.email;
+    const fromName = rawJson.fromName?.trim() || parsedFrom.name;
+    const toMailbox =
+      rawJson.toMailbox?.trim().toLowerCase() ||
+      parsedTo.email ||
+      "contact@devsohail.tech";
+    const subjectText =
+      rawJson.subject?.trim() ||
+      rawJson.data?.subject?.trim() ||
+      "New inbound inquiry";
+    const bodyText =
+      rawJson.body?.trim() ||
+      rawJson.text?.trim() ||
+      rawJson.data?.text?.trim() ||
+      rawJson.data?.body?.trim();
 
     if (!fromEmail || !bodyText) {
       return NextResponse.json(
@@ -35,6 +119,10 @@ export async function POST(request: NextRequest) {
     const extracted = extractSignatureContacts(bodyText);
 
     const thread = await mutateDb((db) => {
+      const domain = toMailbox.split("@")[1]?.toLowerCase() ?? "";
+      const mappedCampaign =
+        (domain && db.domainCampaignRules[domain]?.[0]) || "Inbound Routing";
+
       const existing = db.threads.find(
         (t) => t.email.toLowerCase() === fromEmail
       );
@@ -57,7 +145,7 @@ export async function POST(request: NextRequest) {
 
         existing.messages.push({
           id: `m-${Date.now()}`,
-          senderName: payload.fromName?.trim() || existing.leadName,
+          senderName: fromName || existing.leadName,
           senderEmail: fromEmail,
           direction: "inbound",
           mailbox: toMailbox,
@@ -78,12 +166,13 @@ export async function POST(request: NextRequest) {
         return existing;
       }
 
-      const name = payload.fromName?.trim() || fromEmail.split("@")[0];
-      const initials = name
-        .split(/\s+/)
-        .map((p) => p[0]?.toUpperCase() ?? "")
-        .join("")
-        .slice(0, 2) || "LD";
+      const name = fromName || fromEmail.split("@")[0];
+      const initials =
+        name
+          .split(/\s+/)
+          .map((p) => p[0]?.toUpperCase() ?? "")
+          .join("")
+          .slice(0, 2) || "LD";
 
       const newThread = {
         id: `thr-${Date.now()}`,
@@ -96,7 +185,7 @@ export async function POST(request: NextRequest) {
         website: fromEmail.split("@")[1] ?? "—",
         linkedin: "—",
         need: "Inbound inquiry",
-        campaign: "Inbound Routing",
+        campaign: mappedCampaign,
         mailbox: toMailbox,
         owner: "Sohail Shabbir",
         fitScore: 78,
@@ -106,7 +195,7 @@ export async function POST(request: NextRequest) {
         tag,
         extraTags: [],
         suppressed,
-        subject: payload.subject?.trim() || "New inbound inquiry",
+        subject: subjectText,
         time: "Just now",
         messages: [
           {

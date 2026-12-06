@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { mutateDb } from "@/lib/server/store";
+import {
+  resolveMailflareConfig,
+  sendEmailViaMailflare,
+} from "@/lib/server/mailflare";
+import { mutateDb, readDb, resolveActiveUser } from "@/lib/server/store";
 
 export async function POST(
   request: NextRequest,
@@ -7,7 +11,10 @@ export async function POST(
 ) {
   try {
     const { threadId } = await params;
-    const body = (await request.json()) as { message?: string };
+    const body = (await request.json()) as {
+      message?: string;
+      fromMailbox?: string;
+    };
     const text = body.message?.trim();
 
     if (!text) {
@@ -17,6 +24,32 @@ export async function POST(
       );
     }
 
+    const snapshot = await readDb();
+    const previewTarget = snapshot.threads.find((t) => t.id === threadId);
+    if (!previewTarget) {
+      return NextResponse.json({ error: "Thread not found" }, { status: 404 });
+    }
+    if (previewTarget.suppressed) {
+      return NextResponse.json(
+        { error: "Recipient is on the suppression list" },
+        { status: 403 }
+      );
+    }
+
+    const activeUser = resolveActiveUser(snapshot);
+    const fromAddress =
+      body.fromMailbox?.trim().toLowerCase() || previewTarget.mailbox;
+    const config = resolveMailflareConfig(snapshot.mailflareIntegration);
+
+    const delivery = await sendEmailViaMailflare(config, {
+      from: fromAddress,
+      to: previewTarget.email,
+      subject: previewTarget.subject.startsWith("Re:")
+        ? previewTarget.subject
+        : `Re: ${previewTarget.subject}`,
+      text,
+    });
+
     const result = await mutateDb((db) => {
       const target = db.threads.find((t) => t.id === threadId);
       if (!target) return { status: 404 as const };
@@ -24,14 +57,17 @@ export async function POST(
 
       target.unread = false;
       target.time = "Just now";
+      target.mailbox = fromAddress;
       target.messages.push({
         id: `m-${Date.now()}`,
-        senderName: "Sohail Shabbir",
-        senderEmail: target.mailbox,
+        senderName: activeUser.name,
+        senderEmail: fromAddress,
         direction: "outbound",
-        mailbox: target.mailbox,
+        mailbox: fromAddress,
         time: "Just now",
         body: text,
+        deliveryStatus: delivery.sent ? "sent" : "local_only",
+        deliveryError: delivery.sent ? undefined : delivery.error,
       });
       return { status: 200 as const, thread: target };
     });
@@ -46,7 +82,10 @@ export async function POST(
       );
     }
 
-    return NextResponse.json({ thread: result.thread }, { status: 201 });
+    return NextResponse.json(
+      { thread: result.thread, delivery },
+      { status: 201 }
+    );
   } catch {
     return NextResponse.json(
       { error: "Invalid request payload" },
