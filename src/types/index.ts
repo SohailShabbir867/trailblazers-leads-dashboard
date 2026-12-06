@@ -15,6 +15,7 @@ export type NavSectionId =
   | "activity"
   | "templates"
   | "users"
+  | "tasks"
   | "settings";
 
 export interface NavItem {
@@ -73,6 +74,58 @@ export interface InboxMessage {
   time: string;
   body: string;
   attachment?: InboxAttachment;
+  deliveryStatus?: "sent" | "local_only" | "failed";
+  deliveryError?: string;
+}
+
+export interface MailflareDnsStatus {
+  routing?: { configured: boolean; missing?: string[] };
+  sending?: { configured: boolean; records?: string[] };
+  auth?: {
+    mx?: string;
+    spf?: string;
+    dkim?: string;
+    dmarc?: string;
+  };
+}
+
+export interface MailflareDomain {
+  id: string;
+  hostname: string;
+  status: string;
+  routingStatus?: string;
+  sendingProvider?: string;
+  receivingProvider?: string;
+  sendingEnabled?: boolean;
+  routingEnabled?: boolean;
+  createdAt?: string;
+}
+
+export interface MailflareMailbox {
+  id: string;
+  domainId: string;
+  localPart: string;
+  hostname: string;
+  address: string;
+  displayName?: string | null;
+  type: "personal" | "shared";
+  disabled: boolean;
+  createdAt?: string;
+}
+
+export interface DomainCampaignRule {
+  domain: string;
+  campaigns: string[];
+  updatedAt?: string;
+}
+
+export interface MailflareIntegrationPublic {
+  baseUrl: string;
+  mcpUrl: string;
+  hasAdminKey: boolean;
+  hasPersonalKey: boolean;
+  hasWebhookSecret: boolean;
+  inboundWebhookUrl: string;
 }
 
 export interface InboxNote {
@@ -110,6 +163,52 @@ export interface MeetingListItem extends InboxMeeting {
   resolvedStatus: MeetingStatus;
   isBookedToday: boolean;
   isScheduledToday: boolean;
+}
+
+export type UserRole = "Admin" | "Manager" | "SDR";
+export type UserAccountStatus = "Active" | "Invited" | "Suspended";
+
+export interface WorkspaceUser {
+  id: string;
+  name: string;
+  initials: string;
+  avatarTone: string;
+  email: string;
+  role: UserRole;
+  status: UserAccountStatus;
+  title: string;
+  assignedMailboxes: string[];
+  createdAt: string;
+}
+
+export type TeamTaskStatus = "todo" | "onboarding" | "in_progress" | "complete";
+export type TeamTaskPriority = "low" | "medium" | "high" | "urgent";
+export type TeamTaskCategory =
+  | "Onboarding"
+  | "Operations"
+  | "Outreach Prep"
+  | "Research"
+  | "General";
+
+export interface TeamTask {
+  id: string;
+  title: string;
+  description: string;
+  status: TeamTaskStatus;
+  priority: TeamTaskPriority;
+  category: TeamTaskCategory;
+  assigneeId: string;
+  assignedById: string;
+  dueDate: string;
+  createdAt: string;
+}
+
+export interface TeamTaskListItem extends TeamTask {
+  assigneeName: string;
+  assigneeInitials: string;
+  assigneeTone: string;
+  assigneeRole: UserRole;
+  assignedByName: string;
 }
 
 export interface ExtractedContact {
