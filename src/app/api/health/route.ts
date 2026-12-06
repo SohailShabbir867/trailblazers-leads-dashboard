@@ -1,16 +1,42 @@
-import { NextResponse } from "next/server";
-import { readDb } from "@/lib/server/store";
+import { connection, NextResponse } from "next/server";
+import {
+  listMailflareDomains,
+  resolveMailflareConfig,
+} from "@/lib/server/mailflare";
+import { checkDatabaseHealth, readDb } from "@/lib/server/store";
 
 export async function GET() {
-  const db = await readDb();
+  await connection();
+  const [dbHealth, db] = await Promise.all([checkDatabaseHealth(), readDb()]);
+  const mailflareConfig = resolveMailflareConfig(db.mailflareIntegration);
+  const mfCheck = mailflareConfig.adminApiKey
+    ? await listMailflareDomains(mailflareConfig)
+    : { ok: false, status: 401 };
+
   return NextResponse.json({
-    status: "operational",
+    status: dbHealth.ok ? "operational" : "degraded",
     updatedAt: db.updatedAt,
+    database: dbHealth,
+    mailflare: {
+      baseUrl: mailflareConfig.baseUrl,
+      connected: mfCheck.ok,
+      hasPersonalSendKey: Boolean(mailflareConfig.personalApiKey),
+      hasWebhookSecret: Boolean(mailflareConfig.webhookSecret),
+    },
     nodes: [
-      { name: "Oracle VPS & Docker", status: "Online" },
-      { name: "PostgreSQL (RLS)", status: "Healthy" },
-      { name: "Cloudflare Tunnel & Worker", status: "Active" },
-      { name: "n8n Automation Workers", status: "Running" },
+      { name: "VPS Docker Runtime", status: "Online" },
+      {
+        name:
+          dbHealth.backend === "postgresql"
+            ? "PostgreSQL (Docker)"
+            : "Local JSON Store",
+        status: dbHealth.ok ? "Healthy" : "Error",
+      },
+      {
+        name: "Mailflare Mail Server",
+        status: mfCheck.ok ? "Connected" : "Needs Key",
+      },
+      { name: "Cloudflare Tunnel", status: "Active" },
     ],
   });
 }
