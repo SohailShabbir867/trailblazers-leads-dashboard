@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Server,
@@ -19,6 +19,10 @@ import {
   ArrowUpRight,
   Sparkles,
   Megaphone,
+  Search,
+  ShieldCheck,
+  Webhook,
+  ExternalLink,
 } from "lucide-react";
 import type {
   MailflareDnsStatus,
@@ -26,6 +30,18 @@ import type {
   MailflareIntegrationPublic,
   MailflareMailbox,
 } from "@/types";
+
+const FOCUS_RING =
+  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#bcff01]/75 focus-visible:ring-offset-1 focus-visible:ring-offset-[#0a100f]";
+
+function resolvePublicWebhookUrl(raw?: string): string {
+  if (typeof window !== "undefined") {
+    if (!raw || raw.includes("0.0.0.0") || raw.includes("127.0.0.1")) {
+      return `${window.location.origin}/api/inbound/email`;
+    }
+  }
+  return raw || "https://leads.devsohail.tech/api/inbound/email";
+}
 
 export function MailboxesPageView() {
   const router = useRouter();
@@ -42,6 +58,11 @@ export function MailboxesPageView() {
 
   const [toast, setToast] = useState<string | null>(null);
   const [copiedWebhook, setCopiedWebhook] = useState(false);
+  const [copiedAddress, setCopiedAddress] = useState<string | null>(null);
+
+  // Directory filters
+  const [domainFilter, setDomainFilter] = useState<string>("All");
+  const [mailboxSearch, setMailboxSearch] = useState("");
 
   // Create Custom Email modal
   const [createEmailOpen, setCreateEmailOpen] = useState(false);
@@ -133,10 +154,25 @@ export function MailboxesPageView() {
     };
   }, []);
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setCreateEmailOpen(false);
+        setConnectDomainOpen(false);
+        setKeysModalOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   const handleCreateCustomEmail = async (e: React.FormEvent) => {
     e.preventDefault();
     setCreateError(null);
-    const cleanedLocal = localPart.trim().toLowerCase().replace(/[^a-z0-9._+-]/g, "");
+    const cleanedLocal = localPart
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9._+-]/g, "");
     if (!selectedDomainId || !cleanedLocal) {
       setCreateError("Select a domain and enter a valid email prefix.");
       return;
@@ -239,7 +275,9 @@ export function MailboxesPageView() {
       });
       if (res.ok) {
         await refreshData();
-        showToast(mb.disabled ? `Enabled ${mb.address}` : `Paused ${mb.address}`);
+        showToast(
+          mb.disabled ? `Enabled ${mb.address}` : `Paused ${mb.address}`
+        );
       }
     } catch {
       showToast("Unable to update mailbox");
@@ -263,7 +301,10 @@ export function MailboxesPageView() {
     }
   };
 
-  const handleToggleDomainCampaign = async (domain: string, campaign: string) => {
+  const handleToggleDomainCampaign = async (
+    domain: string,
+    campaign: string
+  ) => {
     const current = rules[domain] ?? [];
     const next = current.includes(campaign)
       ? current.filter((c) => c !== campaign)
@@ -340,452 +381,776 @@ export function MailboxesPageView() {
     }
   };
 
+  const publicWebhookUrl = resolvePublicWebhookUrl(
+    integration?.inboundWebhookUrl
+  );
+
   const handleCopyWebhook = async () => {
-    if (!integration?.inboundWebhookUrl) return;
     try {
-      await navigator.clipboard.writeText(integration.inboundWebhookUrl);
+      await navigator.clipboard.writeText(publicWebhookUrl);
       setCopiedWebhook(true);
+      showToast("Inbound webhook URL copied");
       setTimeout(() => setCopiedWebhook(false), 1800);
     } catch {
       // Clipboard unavailable
     }
   };
 
+  const handleCopyAddress = async (addr: string) => {
+    try {
+      await navigator.clipboard.writeText(addr);
+      setCopiedAddress(addr);
+      showToast(`Copied ${addr}`);
+      setTimeout(() => setCopiedAddress(null), 1600);
+    } catch {
+      // Clipboard unavailable
+    }
+  };
+
+  const openCreateForDomain = (domainId: string) => {
+    setSelectedDomainId(domainId);
+    setCreateError(null);
+    setCreateEmailOpen(true);
+  };
+
+  const filteredMailboxes = useMemo(() => {
+    const q = mailboxSearch.trim().toLowerCase();
+    return mailboxes.filter((mb) => {
+      if (domainFilter !== "All" && mb.hostname !== domainFilter) {
+        return false;
+      }
+      if (q) {
+        const camps = (rules[mb.hostname] ?? []).join(" ");
+        const hay = `${mb.address} ${mb.displayName ?? ""} ${mb.hostname} ${camps}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [mailboxes, domainFilter, mailboxSearch, rules]);
+
+  const dnsMetrics = useMemo(() => {
+    let passed = 0;
+    let total = 0;
+    domains.forEach((d) => {
+      const auth = dnsMap[d.id]?.auth ?? {};
+      (["mx", "spf", "dkim", "dmarc"] as const).forEach((rec) => {
+        total += 1;
+        if (auth[rec] === "ok") passed += 1;
+      });
+    });
+    return { passed, total };
+  }, [domains, dnsMap]);
+
+  const activeMailboxesCount = useMemo(
+    () => mailboxes.filter((m) => !m.disabled).length,
+    [mailboxes]
+  );
+
   const selectedDomainObj = domains.find((d) => d.id === selectedDomainId);
 
   return (
-    <div className="mx-auto w-full max-w-[1380px] px-4 pb-10 sm:px-6">
-      {/* Header */}
-      <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
+    <div className="mx-auto w-full max-w-[1560px] pl-16 pr-4 pb-10 sm:pl-20 sm:pr-7">
+      {/* Hero Operations Header */}
+      <header className="relative mb-4 overflow-hidden rounded-2xl border border-white/[0.08] bg-gradient-to-r from-[#101c19]/95 via-[#0e1514]/95 to-[#0c1211]/95 p-4 shadow-[0_18px_50px_rgba(0,0,0,0.45)] backdrop-blur-xl sm:p-5">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-24 right-12 h-48 w-72 rounded-full bg-[#bcff01]/[0.06] blur-3xl"
+        />
+        <div className="relative flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+          <div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="flex h-8 w-8 items-center justify-center rounded-xl border border-[#bcff01]/30 bg-[#18291d] text-[#bcff01]">
+                <Mail className="h-4 w-4" aria-hidden="true" />
+              </span>
+              <h1 className="text-xl font-bold tracking-tight text-white sm:text-2xl">
+                Mailboxes &amp; Mailflare Domains
+              </h1>
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[10.5px] font-semibold ${
+                  mailflareError
+                    ? "border-amber-400/40 bg-[#2a2112] text-[#fde68a]"
+                    : "border-[#bcff01]/35 bg-[#18291d] text-[#c1ed38]"
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    mailflareError
+                      ? "bg-[#fbbf24]"
+                      : "bg-[#bcff01] motion-safe:animate-pulse"
+                  }`}
+                />
+                {mailflareError ? "Mailflare Alert" : "Mailflare Live"}
+              </span>
+            </div>
+            <p className="mt-1.5 max-w-2xl text-xs leading-relaxed text-[#b2c2bb]">
+              Provision custom email addresses on{" "}
+              <a
+                href={integration?.baseUrl ?? "https://mail.devsohail.tech"}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={`inline-flex items-center gap-1 font-mono text-[#7dd3fc] hover:text-[#bcff01] hover:underline ${FOCUS_RING}`}
+              >
+                <span>{integration?.baseUrl ?? "https://mail.devsohail.tech"}</span>
+                <ExternalLink className="h-3 w-3" aria-hidden="true" />
+              </a>
+              , verify Cloudflare DNS authentication, and isolate which campaigns
+              each domain routes in Inbox.
+            </p>
+          </div>
+
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-xl font-bold tracking-tight text-white sm:text-2xl">
-              Mailboxes &amp; Mailflare Domains
-            </h1>
+            {toast && (
+              <span
+                role="status"
+                aria-live="polite"
+                className="rounded-lg border border-[#bcff01]/40 bg-[#192b1e] px-2.5 py-1.5 font-mono text-[11px] font-medium text-[#bcff01]"
+              >
+                {toast}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={refreshData}
+              disabled={refreshing}
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/[0.1] bg-[#131b1a] px-3 py-2 text-xs font-medium text-[#d8e3de] transition-colors duration-150 hover:border-[#9bd9b2]/45 hover:bg-[#192322] hover:text-white disabled:cursor-not-allowed ${FOCUS_RING}`}
+            >
+              <RefreshCw
+                aria-hidden="true"
+                className={`h-3.5 w-3.5 ${refreshing ? "animate-spin text-[#bcff01]" : ""}`}
+              />
+              <span>Sync</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setKeysModalOpen(true)}
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/[0.1] bg-[#131b1a] px-3 py-2 text-xs font-medium text-[#eef2f0] transition-colors duration-150 hover:border-[#38bdf8]/45 hover:bg-[#142029] ${FOCUS_RING}`}
+            >
+              <KeyRound
+                aria-hidden="true"
+                className="h-3.5 w-3.5 text-[#38bdf8]"
+              />
+              <span>API Keys &amp; Webhook</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setCreateError(null);
+                setCreateEmailOpen(true);
+              }}
+              disabled={domains.length === 0}
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#d6feb8] px-3.5 py-2 text-xs font-semibold text-[#050908] shadow-[0_0_20px_rgba(188,255,1,0.22)] transition-all duration-150 hover:bg-[#bcff01] disabled:cursor-not-allowed disabled:opacity-50 ${FOCUS_RING}`}
+            >
+              <Plus className="h-3.5 w-3.5" strokeWidth={2.4} aria-hidden="true" />
+              <span>Create Custom Email</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Mailflare Readiness & Webhook Stepper */}
+      {integration && (
+        <section
+          aria-label="Mailflare configuration status"
+          className="mb-4 grid grid-cols-1 gap-2.5 rounded-2xl border border-white/[0.07] bg-[#0e1514]/90 p-3 backdrop-blur-md lg:grid-cols-3"
+        >
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-[#121b19] px-3.5 py-2.5">
+            <div className="flex items-center gap-2.5">
+              <ShieldCheck
+                aria-hidden="true"
+                className={`h-4 w-4 shrink-0 ${integration.hasAdminKey ? "text-[#bcff01]" : "text-rose-400"}`}
+              />
+              <div>
+                <p className="text-xs font-semibold text-white">
+                  1. Admin Management API
+                </p>
+                <p className="text-[11px] text-[#a7b8b1]">
+                  {integration.hasAdminKey
+                    ? `${domains.length} domains & ${mailboxes.length} mailboxes synced`
+                    : "Admin key required to manage domains"}
+                </p>
+              </div>
+            </div>
             <span
-              className={`rounded-full border px-2.5 py-0.5 font-mono text-[10.5px] font-semibold ${
-                mailflareError
-                  ? "border-amber-400/35 bg-[#2a2112] text-[#fbbf24]"
-                  : "border-[#bcff01]/35 bg-[#18291d] text-[#c1ed38]"
+              className={`rounded-md border px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                integration.hasAdminKey
+                  ? "border-[#bcff01]/35 bg-[#18291d] text-[#c1ed38]"
+                  : "border-rose-400/35 bg-[#2a131a] text-rose-300"
               }`}
             >
-              {mailflareError ? "Mailflare Alert" : "Mailflare Live"}
+              {integration.hasAdminKey ? "Connected" : "Missing"}
             </span>
           </div>
-          <p className="mt-0.5 text-xs text-[#8b9892]">
-            Create custom email mailboxes on Mailflare ({integration?.baseUrl ?? "mail.devsohail.tech"}),
-            verify DNS health, and assign which campaigns each domain handles in Inbox.
-          </p>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {toast && (
-            <span className="rounded-lg border border-[#bcff01]/35 bg-[#192b1e] px-2.5 py-1 font-mono text-[11px] text-[#bcff01]">
-              {toast}
-            </span>
-          )}
-          <button
-            type="button"
-            onClick={refreshData}
-            disabled={refreshing}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.1] bg-[#111717] px-3 py-2 text-xs font-medium text-[#cdd7d3] hover:border-[#9bd9b2]/35 hover:text-white"
-          >
-            <RefreshCw
-              className={`h-3.5 w-3.5 ${refreshing ? "animate-spin text-[#bcff01]" : ""}`}
-            />
-            <span>Sync</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setKeysModalOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.1] bg-[#111717] px-3 py-2 text-xs font-medium text-[#eef2f0] hover:border-[#bcff01]/45"
-          >
-            <KeyRound className="h-3.5 w-3.5 text-[#38bdf8]" />
-            <span>API Keys &amp; Webhook</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setCreateEmailOpen(true)}
-            disabled={domains.length === 0}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[#d6feb8] px-3.5 py-2 text-xs font-semibold text-[#050908] shadow-[0_0_16px_rgba(188,255,1,0.22)] transition-colors hover:bg-[#bcff01] disabled:opacity-50"
-          >
-            <Plus className="h-3.5 w-3.5" strokeWidth={2.3} />
-            Create Custom Email
-          </button>
-        </div>
-      </div>
-
-      {/* Warning banner if Personal Send Key or Webhook Secret isn't added yet */}
-      {integration && (!integration.hasPersonalKey || !integration.hasWebhookSecret) && (
-        <div className="mb-4 flex flex-col justify-between gap-2 rounded-xl border border-amber-400/25 bg-[#1f1a10]/90 p-3.5 text-xs sm:flex-row sm:items-center">
-          <div className="flex items-start gap-2.5">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#fbbf24]" />
-            <div>
-              <p className="font-semibold text-[#fde68a]">
-                Complete Mailflare Send &amp; Webhook Setup
-              </p>
-              <p className="mt-0.5 text-[11.5px] text-[#cbb88b]">
-                Admin key is connected ({domains.length} domains, {mailboxes.length} mailboxes).{" "}
-                {!integration.hasPersonalKey &&
-                  "Add a Personal API key (send scope) from Mailflare Settings → API keys to dispatch live emails from Inbox. "}
-                {!integration.hasWebhookSecret &&
-                  "Set your Webhook Secret for authenticated inbound replies."}
-              </p>
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-[#121b19] px-3.5 py-2.5">
+            <div className="flex items-center gap-2.5">
+              <KeyRound
+                aria-hidden="true"
+                className={`h-4 w-4 shrink-0 ${integration.hasPersonalKey ? "text-[#bcff01]" : "text-[#fbbf24]"}`}
+              />
+              <div>
+                <p className="text-xs font-semibold text-white">
+                  2. Outbound Send Key
+                </p>
+                <p className="text-[11px] text-[#a7b8b1]">
+                  {integration.hasPersonalKey
+                    ? "Live Inbox email dispatch enabled"
+                    : "Add Personal send key to dispatch from Inbox"}
+                </p>
+              </div>
             </div>
+            <button
+              type="button"
+              onClick={() => setKeysModalOpen(true)}
+              className={`shrink-0 cursor-pointer rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors duration-150 ${
+                integration.hasPersonalKey
+                  ? "border-[#bcff01]/30 bg-[#18291d] text-[#c1ed38] hover:bg-[#233b2a]"
+                  : "border-amber-400/45 bg-[#2a2112] text-[#fde68a] hover:bg-amber-400 hover:text-[#050908]"
+              } ${FOCUS_RING}`}
+            >
+              {integration.hasPersonalKey ? "Update" : "Add Key"}
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => setKeysModalOpen(true)}
-            className="shrink-0 rounded-lg border border-amber-400/40 bg-[#2a2112] px-3 py-1.5 text-[11px] font-semibold text-[#fbbf24] hover:bg-amber-400 hover:text-[#050908]"
-          >
-            Configure Keys
-          </button>
-        </div>
+
+          <div className="flex items-center justify-between gap-2.5 rounded-xl border border-white/[0.06] bg-[#121b19] px-3.5 py-2.5">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <Webhook
+                aria-hidden="true"
+                className={`h-4 w-4 shrink-0 ${integration.hasWebhookSecret ? "text-[#bcff01]" : "text-[#38bdf8]"}`}
+              />
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-white">
+                  3. Inbound Reply Webhook
+                </p>
+                <p className="truncate font-mono text-[11px] text-[#9bd9b2]">
+                  {publicWebhookUrl}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleCopyWebhook}
+              aria-label="Copy inbound webhook URL"
+              className={`inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-white/[0.1] bg-[#182321] px-2.5 py-1 text-[11px] font-medium text-[#dce6e1] transition-colors duration-150 hover:border-[#bcff01]/45 hover:text-white ${FOCUS_RING}`}
+            >
+              {copiedWebhook ? (
+                <>
+                  <Check className="h-3 w-3 text-[#bcff01]" aria-hidden="true" />
+                  <span>Copied</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3 w-3" aria-hidden="true" />
+                  <span>Copy</span>
+                </>
+              )}
+            </button>
+          </div>
+        </section>
       )}
 
       {mailflareError && (
-        <div className="mb-4 rounded-xl border border-rose-400/35 bg-[#2a131a] px-4 py-3 text-xs text-rose-200">
-          Mailflare connection note: {mailflareError}
+        <div className="mb-4 flex items-center gap-2 rounded-xl border border-rose-400/35 bg-[#2a131a] px-4 py-3 text-xs text-rose-200">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" aria-hidden="true" />
+          <span>Mailflare connection note: {mailflareError}</span>
         </div>
       )}
 
-      {/* KPI Row */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="flex items-start justify-between rounded-xl border border-white/[0.06] bg-[#111717]/92 p-4">
+      {/* Bento KPI Row */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="flex items-start justify-between rounded-2xl border border-white/[0.08] bg-gradient-to-b from-[#131e1c]/95 to-[#0e1514]/95 p-4 transition-colors duration-150 hover:border-[#bcff01]/30">
           <div>
-            <span className="text-xs font-medium text-[#96a49e]">
-              Mailflare Domains
+            <span className="text-xs font-medium text-[#b2c2bb]">
+              Authenticated Domains
             </span>
             <p className="mt-1.5 font-mono text-2xl font-bold text-[#bcff01]">
               {loading ? "—" : domains.length}
             </p>
-            <p className="mt-1 text-[11px] text-[#75847e]">
-              Cloudflare DNS authenticated
+            <p className="mt-1 text-[11.5px] text-[#a7b8b1]">
+              {dnsMetrics.total > 0
+                ? `${dnsMetrics.passed}/${dnsMetrics.total} DNS checks passing`
+                : "Cloudflare DNS synced"}
             </p>
           </div>
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/[0.06] bg-[#1a2e1f] text-[#bcff01]">
-            <Globe className="h-4 w-4" />
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#bcff01]/25 bg-[#1a2e1f] text-[#bcff01]">
+            <Globe className="h-4.5 w-4.5" aria-hidden="true" />
           </div>
         </div>
 
-        <div className="flex items-start justify-between rounded-xl border border-white/[0.06] bg-[#111717]/92 p-4">
+        <div className="flex items-start justify-between rounded-2xl border border-white/[0.08] bg-gradient-to-b from-[#131e1c]/95 to-[#0e1514]/95 p-4 transition-colors duration-150 hover:border-white/[0.15]">
           <div>
-            <span className="text-xs font-medium text-[#96a49e]">
+            <span className="text-xs font-medium text-[#b2c2bb]">
               Custom Mailboxes
             </span>
             <p className="mt-1.5 font-mono text-2xl font-bold text-white">
-              {loading ? "—" : mailboxes.length}
+              {loading ? "—" : `${activeMailboxesCount} / ${mailboxes.length}`}
             </p>
-            <p className="mt-1 text-[11px] text-[#75847e]">
-              Synced live from Mailflare
+            <p className="mt-1 text-[11.5px] text-[#a7b8b1]">
+              Active senders synced from Mailflare
             </p>
           </div>
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/[0.06] bg-[#1a2221] text-[#9bd9b2]">
-            <Mail className="h-4 w-4" />
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/[0.08] bg-[#1a2523] text-[#9bd9b2]">
+            <Mail className="h-4.5 w-4.5" aria-hidden="true" />
           </div>
         </div>
 
-        <div className="flex items-start justify-between rounded-xl border border-white/[0.06] bg-[#111717]/92 p-4">
+        <div className="flex items-start justify-between rounded-2xl border border-white/[0.08] bg-gradient-to-b from-[#131e1c]/95 to-[#0e1514]/95 p-4 transition-colors duration-150 hover:border-[#38bdf8]/35">
           <div>
-            <span className="text-xs font-medium text-[#96a49e]">
+            <span className="text-xs font-medium text-[#b2c2bb]">
               Domain Routing Rules
             </span>
             <p className="mt-1.5 font-mono text-2xl font-bold text-[#38bdf8]">
               {Object.keys(rules).length}
             </p>
-            <p className="mt-1 text-[11px] text-[#75847e]">
-              Campaign scoping active in Inbox
+            <p className="mt-1 text-[11.5px] text-[#a7b8b1]">
+              {availableCampaigns.length} campaign types isolated in Inbox
             </p>
           </div>
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/[0.06] bg-[#11222e] text-[#38bdf8]">
-            <Megaphone className="h-4 w-4" />
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#38bdf8]/25 bg-[#11222e] text-[#38bdf8]">
+            <Megaphone className="h-4.5 w-4.5" aria-hidden="true" />
           </div>
         </div>
 
-        <div className="flex items-start justify-between rounded-xl border border-white/[0.06] bg-[#111717]/92 p-4">
+        <div className="flex items-start justify-between rounded-2xl border border-white/[0.08] bg-gradient-to-b from-[#131e1c]/95 to-[#0e1514]/95 p-4 transition-colors duration-150 hover:border-white/[0.15]">
           <div>
-            <span className="text-xs font-medium text-[#96a49e]">
+            <span className="text-xs font-medium text-[#b2c2bb]">
               Live Dispatch Status
             </span>
             <p
-              className={`mt-1.5 font-mono text-lg font-bold ${
+              className={`mt-1.5 font-mono text-xl font-bold ${
                 integration?.hasPersonalKey ? "text-[#bcff01]" : "text-[#fbbf24]"
               }`}
             >
-              {integration?.hasPersonalKey ? "Ready" : "Needs Send Key"}
+              {integration?.hasPersonalKey ? "Ready to Send" : "Needs Send Key"}
             </p>
-            <p className="mt-1 text-[11px] text-[#75847e]">
+            <p className="mt-1 text-[11.5px] text-[#a7b8b1]">
               {integration?.hasWebhookSecret
                 ? "Webhook signature verified"
-                : "Webhook secret pending"}
+                : "Webhook secret optional"}
             </p>
           </div>
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/[0.06] bg-[#161e1d] text-[#9bd9b2]">
-            <Server className="h-4 w-4" />
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/[0.08] bg-[#161e1d] text-[#9bd9b2]">
+            <Server className="h-4.5 w-4.5" aria-hidden="true" />
           </div>
         </div>
       </div>
 
-      {/* Section 1: Domains, DNS Health & Domain-to-Campaign Routing */}
-      <section className="mt-5 rounded-2xl border border-white/[0.07] bg-[#0e1413]/95 p-4 sm:p-5">
-        <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h2 className="text-sm font-semibold text-white">
-              Domains &amp; Campaign Routing Rules
-            </h2>
-            <p className="mt-0.5 text-xs text-[#8b9892]">
-              Assign which campaign types each domain handles. When a mailbox is
-              selected in Inbox, only conversations matching its domain&apos;s
-              assigned campaigns are displayed.
-            </p>
-          </div>
+      {/* Main Split Workspace Grid */}
+      <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-12">
+        {/* Left Column (5/12): Domains, DNS Health & Campaign Routing */}
+        <section className="flex flex-col rounded-2xl border border-white/[0.08] bg-[#0e1413]/95 p-4 backdrop-blur-md sm:p-5 xl:col-span-5">
+          <div className="mb-4 flex flex-col gap-3 border-b border-white/[0.06] pb-3.5">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-white">
+                  Domains &amp; Campaign Routing
+                </h2>
+                <p className="mt-0.5 text-xs text-[#a7b8b1]">
+                  Pick which campaign types each domain serves in Inbox.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setDomainError(null);
+                  setConnectDomainOpen(true);
+                }}
+                className={`inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-xl border border-[#bcff01]/35 bg-[#1a2e1f] px-3 py-1.5 text-xs font-semibold text-[#bcff01] transition-colors duration-150 hover:bg-[#bcff01] hover:text-[#050908] ${FOCUS_RING}`}
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Connect Domain</span>
+              </button>
+            </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <form onSubmit={handleAddCampaignType} className="flex gap-1.5">
+            <form onSubmit={handleAddCampaignType} className="flex gap-2">
               <input
                 id="new-campaign-type"
                 name="newCampaignType"
                 type="text"
                 value={newCampaignType}
                 onChange={(e) => setNewCampaignType(e.target.value)}
-                placeholder="Add campaign type..."
-                className="w-40 rounded-lg border border-white/[0.08] bg-[#0b100f] px-2.5 py-1.5 text-xs text-[#eef2f0] placeholder:text-[#6e7d77] focus:border-[#bcff01]/45 focus:outline-none"
+                placeholder="New campaign label (e.g. App Outreach)..."
+                aria-label="New campaign type"
+                className={`min-w-0 flex-1 rounded-xl border border-white/[0.09] bg-[#090e0d] px-3 py-1.5 text-xs text-[#eef2f0] placeholder:text-[#7c8c86] focus:border-[#bcff01]/50 focus:outline-none ${FOCUS_RING}`}
               />
               <button
                 type="submit"
-                className="rounded-lg border border-white/[0.09] bg-[#171f1e] px-2.5 py-1.5 text-xs font-medium text-[#cdd7d3] hover:border-[#bcff01]/40 hover:text-[#bcff01]"
+                className={`cursor-pointer rounded-xl border border-white/[0.1] bg-[#16201e] px-3 py-1.5 text-xs font-medium text-[#dce6e1] transition-colors duration-150 hover:border-[#bcff01]/45 hover:text-[#bcff01] ${FOCUS_RING}`}
               >
-                Add
+                + Add Campaign
               </button>
             </form>
-            <button
-              type="button"
-              onClick={() => setConnectDomainOpen(true)}
-              className="inline-flex items-center gap-1 rounded-lg border border-[#bcff01]/35 bg-[#1a2e1f] px-3 py-1.5 text-xs font-medium text-[#bcff01] hover:bg-[#bcff01] hover:text-[#050908]"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>Connect Domain</span>
-            </button>
           </div>
-        </div>
 
-        <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-          {domains.map((dom) => {
-            const dns = dnsMap[dom.id];
-            const auth = dns?.auth ?? {};
-            const assignedCampaigns = rules[dom.hostname] ?? [];
-            const domMailboxes = mailboxes.filter(
-              (m) => m.hostname === dom.hostname
-            );
+          <div className="flex flex-col gap-3">
+            {domains.map((dom) => {
+              const dns = dnsMap[dom.id];
+              const auth = dns?.auth ?? {};
+              const assignedCampaigns = rules[dom.hostname] ?? [];
+              const domMailboxes = mailboxes.filter(
+                (m) => m.hostname === dom.hostname
+              );
+              const isSelectedFilter = domainFilter === dom.hostname;
 
-            return (
-              <article
-                key={dom.id}
-                className="rounded-xl border border-white/[0.07] bg-[#111717]/95 p-4"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] pb-3">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <Globe className="h-4 w-4 text-[#bcff01]" />
-                      <h3 className="text-sm font-bold text-white">
-                        {dom.hostname}
-                      </h3>
-                      <span className="rounded-md border border-[#bcff01]/30 bg-[#18291d] px-2 py-0.5 font-mono text-[10px] text-[#c1ed38]">
-                        {dom.status}
-                      </span>
+              return (
+                <article
+                  key={dom.id}
+                  className={`rounded-xl border p-4 transition-colors duration-150 ${
+                    isSelectedFilter
+                      ? "border-[#bcff01]/40 bg-[#131d19]"
+                      : "border-white/[0.07] bg-[#111817]/95 hover:border-white/[0.14]"
+                  }`}
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Globe
+                          className="h-4 w-4 text-[#bcff01]"
+                          aria-hidden="true"
+                        />
+                        <h3 className="font-mono text-sm font-bold text-white">
+                          {dom.hostname}
+                        </h3>
+                        <span className="rounded-md border border-[#bcff01]/30 bg-[#18291d] px-2 py-0.5 font-mono text-[10px] font-semibold uppercase text-[#c1ed38]">
+                          {dom.status}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[11.5px] text-[#a7b8b1]">
+                        {domMailboxes.length} mailbox
+                        {domMailboxes.length === 1 ? "" : "es"} · Provider:{" "}
+                        {dom.sendingProvider ?? "cloudflare"}
+                      </p>
                     </div>
-                    <p className="mt-0.5 text-[11px] text-[#7c8c86]">
-                      {domMailboxes.length} mailboxes · Sending:{" "}
-                      {dom.sendingProvider ?? "cloudflare"} · Routing:{" "}
-                      {dom.routingStatus ?? "ready"}
-                    </p>
+
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDomainFilter((prev) =>
+                            prev === dom.hostname ? "All" : dom.hostname
+                          )
+                        }
+                        className={`cursor-pointer rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors duration-150 ${
+                          isSelectedFilter
+                            ? "border-[#bcff01]/45 bg-[#1a2e1f] text-[#bcff01]"
+                            : "border-white/[0.09] bg-[#161f1e] text-[#c8d6d0] hover:text-white"
+                        } ${FOCUS_RING}`}
+                      >
+                        {isSelectedFilter ? "Showing" : "Filter"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openCreateForDomain(dom.id)}
+                        className={`cursor-pointer rounded-lg border border-white/[0.1] bg-[#161f1e] px-2 py-1 text-[11px] font-medium text-[#c8d6d0] transition-colors duration-150 hover:border-[#bcff01]/45 hover:text-[#bcff01] ${FOCUS_RING}`}
+                      >
+                        + Mailbox
+                      </button>
+                    </div>
                   </div>
 
-                  {/* DNS Pills */}
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  {/* DNS Health Grid */}
+                  <div className="mt-3 grid grid-cols-4 gap-1.5 rounded-xl border border-white/[0.06] bg-[#0a100f] p-2">
                     {(["mx", "spf", "dkim", "dmarc"] as const).map((rec) => {
                       const val = auth[rec] ?? "unknown";
                       const ok = val === "ok";
                       return ok ? (
-                        <span
+                        <div
                           key={rec}
-                          className="inline-flex items-center gap-1 rounded-md border border-[#bcff01]/25 bg-[#142319] px-2 py-0.5 font-mono text-[10px] uppercase text-[#c1ed38]"
+                          className="flex items-center justify-center gap-1 rounded-lg border border-[#bcff01]/25 bg-[#132218] py-1 font-mono text-[10.5px] font-medium uppercase text-[#c1ed38]"
                         >
-                          <CheckCircle2 className="h-2.5 w-2.5" />
-                          {rec}
-                        </span>
+                          <CheckCircle2
+                            className="h-3 w-3 shrink-0"
+                            aria-hidden="true"
+                          />
+                          <span>{rec}</span>
+                        </div>
                       ) : (
                         <button
                           key={rec}
                           type="button"
                           onClick={() => handleSetupDns(dom.id, rec)}
                           title={`Setup ${rec.toUpperCase()} record in Mailflare`}
-                          className="inline-flex items-center gap-1 rounded-md border border-amber-400/35 bg-[#2a2112] px-2 py-0.5 font-mono text-[10px] uppercase text-[#fbbf24] hover:bg-amber-400 hover:text-[#050908]"
+                          className={`flex cursor-pointer items-center justify-center gap-1 rounded-lg border border-amber-400/40 bg-[#2a2112] py-1 font-mono text-[10.5px] font-medium uppercase text-[#fde68a] transition-colors duration-150 hover:bg-amber-400 hover:text-[#050908] ${FOCUS_RING}`}
                         >
-                          Fix {rec}
+                          <span>Fix {rec}</span>
                         </button>
                       );
                     })}
                   </div>
-                </div>
 
-                {/* Campaign Type Multi-Select */}
-                <div className="mt-3">
-                  <p className="mb-2 flex items-center gap-1.5 text-[11px] font-medium text-[#9bd9b2]">
-                    <Sparkles className="h-3 w-3 text-[#bcff01]" />
-                    <span>
-                      Campaign types handled by{" "}
-                      <strong className="text-white">{dom.hostname}</strong>:
-                    </span>
-                  </p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {availableCampaigns.map((camp) => {
-                      const active = assignedCampaigns.includes(camp);
-                      return (
-                        <button
-                          key={camp}
-                          type="button"
-                          onClick={() =>
-                            handleToggleDomainCampaign(dom.hostname, camp)
-                          }
-                          aria-pressed={active}
-                          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
-                            active
-                              ? "border-[#bcff01]/45 bg-[#1a2e1f] text-[#bcff01]"
-                              : "border-white/[0.08] bg-[#0b100f] text-[#8b9892] hover:border-white/[0.16] hover:text-white"
-                          }`}
-                        >
-                          {active && <Check className="h-3 w-3" />}
-                          <span>{camp}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </article>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* Section 2: Custom Email Mailboxes Directory */}
-      <section className="mt-4 rounded-2xl border border-white/[0.07] bg-[#0e1413]/95 p-4 sm:p-5">
-        <div className="mb-3 flex items-center justify-between">
-          <div>
-            <h2 className="text-sm font-semibold text-white">
-              Custom Email Addresses (Mailflare)
-            </h2>
-            <p className="mt-0.5 text-xs text-[#8b9892]">
-              All mailboxes synced directly with {integration?.baseUrl ?? "mail.devsohail.tech"}.
-              Use them directly inside Inbox for replies and campaign filtering.
-            </p>
-          </div>
-          <span className="font-mono text-xs text-[#7c8c86]">
-            {mailboxes.length} total
-          </span>
-        </div>
-
-        <div className="flex flex-col gap-2.5">
-          {loading ? (
-            <div className="rounded-xl border border-white/[0.06] bg-[#111717] p-6 text-center text-xs text-[#7c8c86]">
-              Loading mailboxes from Mailflare...
-            </div>
-          ) : mailboxes.length === 0 ? (
-            <div className="rounded-xl border border-white/[0.06] bg-[#111717] p-6 text-center text-xs text-[#7c8c86]">
-              No mailboxes found yet. Click &quot;Create Custom Email&quot; above.
-            </div>
-          ) : (
-            mailboxes.map((mb) => {
-              const domainCampaigns = rules[mb.hostname] ?? [];
-              return (
-                <article
-                  key={mb.id}
-                  className="flex flex-col gap-3 rounded-xl border border-white/[0.06] bg-[#111717]/95 p-4 lg:flex-row lg:items-center lg:justify-between"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#bcff01]/25 bg-[#16261d] text-[#bcff01]">
-                        <Mail className="h-4 w-4" />
-                      </span>
-                      <span className="font-mono text-sm font-semibold text-white">
-                        {mb.address}
-                      </span>
-                      {mb.displayName && (
-                        <span className="text-xs text-[#96a49e]">
-                          ({mb.displayName})
-                        </span>
-                      )}
-                      <span
-                        className={`rounded-md border px-2 py-0.5 font-mono text-[10px] ${
-                          mb.disabled
-                            ? "border-rose-400/35 bg-[#2a131a] text-rose-300"
-                            : "border-[#bcff01]/30 bg-[#18291d] text-[#c1ed38]"
-                        }`}
-                      >
-                        {mb.disabled ? "Paused" : "Active"}
-                      </span>
-                      <span className="rounded-md border border-white/[0.07] bg-[#161e1d] px-2 py-0.5 font-mono text-[10px] text-[#7c8c86]">
-                        {mb.id}
-                      </span>
-                    </div>
-
-                    <div className="mt-2 flex flex-wrap items-center gap-1.5 pl-10 text-[11px]">
-                      <span className="text-[#7c8c86]">Related campaigns:</span>
-                      {domainCampaigns.length > 0 ? (
-                        domainCampaigns.map((c) => (
-                          <span
-                            key={c}
-                            className="rounded-md border border-[#38bdf8]/25 bg-[#10202b] px-2 py-0.5 text-[#7dd3fc]"
+                  {/* Campaign Type Toggles */}
+                  <div className="mt-3">
+                    <p className="mb-2 flex items-center gap-1.5 text-[11.5px] font-medium text-[#b2c2bb]">
+                      <Sparkles
+                        className="h-3.5 w-3.5 text-[#bcff01]"
+                        aria-hidden="true"
+                      />
+                      <span>Handled campaigns:</span>
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {availableCampaigns.map((camp) => {
+                        const active = assignedCampaigns.includes(camp);
+                        return (
+                          <button
+                            key={camp}
+                            type="button"
+                            onClick={() =>
+                              handleToggleDomainCampaign(dom.hostname, camp)
+                            }
+                            aria-pressed={active}
+                            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-all duration-150 ${
+                              active
+                                ? "border-[#bcff01]/50 bg-[#1a2e1f] text-[#bcff01] shadow-[0_0_12px_rgba(188,255,1,0.08)]"
+                                : "border-white/[0.08] bg-[#0b100f] text-[#a7b8b1] hover:border-white/[0.2] hover:text-white"
+                            } ${FOCUS_RING}`}
                           >
-                            {c}
-                          </span>
-                        ))
-                      ) : (
-                        <span className="text-[#6e7d77]">
-                          All campaigns (no restriction set on {mb.hostname})
-                        </span>
-                      )}
+                            {active && (
+                              <Check className="h-3 w-3" aria-hidden="true" />
+                            )}
+                            <span>{camp}</span>
+                          </button>
+                        );
+                      })}
                     </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2 pl-10 lg:shrink-0 lg:pl-0">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        router.push(
-                          `/inbox?mailbox=${encodeURIComponent(mb.address)}`
-                        )
-                      }
-                      className="inline-flex items-center gap-1 rounded-lg border border-[#bcff01]/35 bg-[#1a2e1f] px-3 py-1.5 text-[11px] font-medium text-[#bcff01] hover:bg-[#bcff01] hover:text-[#050908]"
-                    >
-                      <span>Open in Inbox</span>
-                      <ArrowUpRight className="h-3 w-3" />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => handleToggleMailboxDisabled(mb)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-white/[0.08] bg-[#171f1e] px-2.5 py-1.5 text-[11px] font-medium text-[#cdd7d3] hover:border-[#9bd9b2]/35 hover:text-white"
-                    >
-                      <Power className="h-3 w-3" />
-                      <span>{mb.disabled ? "Enable" : "Pause"}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteMailbox(mb)}
-                      aria-label={`Delete mailbox ${mb.address}`}
-                      className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.07] bg-[#171f1e] text-[#8b9892] hover:border-rose-400/40 hover:text-rose-400"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
                   </div>
                 </article>
               );
-            })
+            })}
+          </div>
+        </section>
+
+        {/* Right Column (7/12): Custom Email Addresses Directory */}
+        <section className="flex flex-col rounded-2xl border border-white/[0.08] bg-[#0e1413]/95 p-4 backdrop-blur-md sm:p-5 xl:col-span-7">
+          <div className="mb-3.5 flex flex-col gap-3 border-b border-white/[0.06] pb-3.5 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm font-semibold text-white">
+                  Custom Email Addresses (Mailflare)
+                </h2>
+                <span className="rounded-md border border-white/[0.08] bg-[#161e1d] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#c8d6d0]">
+                  {filteredMailboxes.length} of {mailboxes.length}
+                </span>
+              </div>
+              <p className="mt-0.5 text-xs text-[#a7b8b1]">
+                Click any address to copy, or jump directly to its scoped Inbox
+                conversations.
+              </p>
+            </div>
+
+            <div className="relative w-full sm:w-60">
+              <Search
+                aria-hidden="true"
+                className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#8b9892]"
+              />
+              <input
+                id="mailbox-search"
+                name="mailboxSearch"
+                type="text"
+                value={mailboxSearch}
+                onChange={(e) => setMailboxSearch(e.target.value)}
+                placeholder="Search email or name..."
+                aria-label="Search custom mailboxes"
+                className={`w-full rounded-xl border border-white/[0.09] bg-[#090e0d] py-1.5 pl-8 pr-3 text-xs text-[#eef2f0] placeholder:text-[#7c8c86] focus:border-[#bcff01]/50 focus:outline-none ${FOCUS_RING}`}
+              />
+            </div>
+          </div>
+
+          {/* Domain Filter Tabs */}
+          {domains.length > 0 && (
+            <div className="mb-3 flex flex-wrap items-center gap-1.5">
+              {(["All", ...domains.map((d) => d.hostname)] as const).map(
+                (host) => {
+                  const active = domainFilter === host;
+                  const count =
+                    host === "All"
+                      ? mailboxes.length
+                      : mailboxes.filter((m) => m.hostname === host).length;
+                  return (
+                    <button
+                      key={host}
+                      type="button"
+                      onClick={() => setDomainFilter(host)}
+                      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition-colors duration-150 ${
+                        active
+                          ? "bg-[#1a2e1f] text-[#bcff01] ring-1 ring-[#bcff01]/40"
+                          : "bg-[#151d1c] text-[#a7b8b1] hover:bg-[#1b2624] hover:text-white"
+                      } ${FOCUS_RING}`}
+                    >
+                      <span className={host === "All" ? "" : "font-mono"}>
+                        {host === "All" ? "All Domains" : host}
+                      </span>
+                      <span className="rounded bg-[#0b100f] px-1.5 py-0.2 font-mono text-[10px] text-[#b2c2bb]">
+                        {count}
+                      </span>
+                    </button>
+                  );
+                }
+              )}
+            </div>
           )}
-        </div>
-      </section>
+
+          <div className="flex flex-col gap-2.5">
+            {loading ? (
+              <div className="rounded-xl border border-white/[0.06] bg-[#111817] p-8 text-center text-xs text-[#a7b8b1]">
+                Loading mailboxes from Mailflare...
+              </div>
+            ) : filteredMailboxes.length === 0 ? (
+              <div className="flex flex-col items-center rounded-xl border border-white/[0.06] bg-[#111817] p-8 text-center">
+                <Mail
+                  className="h-7 w-7 text-[#4d9472]"
+                  strokeWidth={1.6}
+                  aria-hidden="true"
+                />
+                <p className="mt-2.5 text-xs font-semibold text-white">
+                  No matching mailboxes
+                </p>
+                <p className="mt-1 text-[11.5px] text-[#a7b8b1]">
+                  Clear the search filter or create a new custom mailbox on any
+                  connected domain.
+                </p>
+              </div>
+            ) : (
+              filteredMailboxes.map((mb) => {
+                const domainCampaigns = rules[mb.hostname] ?? [];
+                const isCopied = copiedAddress === mb.address;
+                const isRoomBridge = mb.hostname
+                  .toLowerCase()
+                  .includes("roombridge");
+
+                return (
+                  <article
+                    key={mb.id}
+                    className="group flex flex-col gap-3 rounded-xl border border-white/[0.07] bg-[#121a19]/95 p-4 transition-all duration-150 hover:border-[#bcff01]/30 hover:bg-[#151f1d] sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${
+                            isRoomBridge
+                              ? "border-[#bcff01]/30 bg-[#18291d] text-[#bcff01]"
+                              : "border-[#38bdf8]/30 bg-[#10202b] text-[#7dd3fc]"
+                          }`}
+                        >
+                          <Mail className="h-4 w-4" aria-hidden="true" />
+                        </span>
+
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleCopyAddress(mb.address)}
+                              title={`Copy ${mb.address} (${mb.id})`}
+                              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md font-mono text-sm font-semibold text-white transition-colors duration-150 hover:text-[#bcff01] ${FOCUS_RING}`}
+                            >
+                              <span className="truncate">{mb.address}</span>
+                              {isCopied ? (
+                                <Check
+                                  className="h-3.5 w-3.5 shrink-0 text-[#bcff01]"
+                                  aria-hidden="true"
+                                />
+                              ) : (
+                                <Copy
+                                  className="h-3 w-3 shrink-0 text-[#8b9892] opacity-70 transition-opacity group-hover:opacity-100"
+                                  aria-hidden="true"
+                                />
+                              )}
+                            </button>
+
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                                mb.disabled
+                                  ? "border-rose-400/35 bg-[#2a131a] text-rose-300"
+                                  : "border-[#bcff01]/35 bg-[#18291d] text-[#c1ed38]"
+                              }`}
+                            >
+                              <span
+                                aria-hidden="true"
+                                className={`h-1.5 w-1.5 rounded-full ${
+                                  mb.disabled ? "bg-rose-400" : "bg-[#bcff01]"
+                                }`}
+                              />
+                              {mb.disabled ? "Paused" : "Active"}
+                            </span>
+                          </div>
+
+                          <div className="mt-1 flex flex-wrap items-center gap-2 text-[11.5px] text-[#a7b8b1]">
+                            <span>{mb.displayName || mb.localPart}</span>
+                            <span aria-hidden="true" className="text-[#54645e]">
+                              ·
+                            </span>
+                            <span className="capitalize">{mb.type}</span>
+                            {domainCampaigns.length > 0 ? (
+                              <>
+                                <span
+                                  aria-hidden="true"
+                                  className="text-[#54645e]"
+                                >
+                                  ·
+                                </span>
+                                {domainCampaigns.map((c) => (
+                                  <span
+                                    key={c}
+                                    className="rounded-md border border-[#38bdf8]/30 bg-[#10202b] px-2 py-0.5 text-[10.5px] font-medium text-[#7dd3fc]"
+                                  >
+                                    {c}
+                                  </span>
+                                ))}
+                              </>
+                            ) : (
+                              <>
+                                <span
+                                  aria-hidden="true"
+                                  className="text-[#54645e]"
+                                >
+                                  ·
+                                </span>
+                                <span>All campaigns</span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex shrink-0 flex-wrap items-center gap-2 pl-11 sm:pl-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          router.push(
+                            `/inbox?mailbox=${encodeURIComponent(mb.address)}`
+                          )
+                        }
+                        className={`inline-flex cursor-pointer items-center gap-1 rounded-xl border border-[#bcff01]/35 bg-[#1a2e1f] px-3 py-1.5 text-[11.5px] font-semibold text-[#bcff01] transition-colors duration-150 hover:bg-[#bcff01] hover:text-[#050908] ${FOCUS_RING}`}
+                      >
+                        <span>Open in Inbox</span>
+                        <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleToggleMailboxDisabled(mb)}
+                        className={`inline-flex cursor-pointer items-center gap-1 rounded-xl border border-white/[0.09] bg-[#171f1e] px-2.5 py-1.5 text-[11.5px] font-medium text-[#d8e3de] transition-colors duration-150 hover:border-[#9bd9b2]/45 hover:text-white ${FOCUS_RING}`}
+                      >
+                        <Power className="h-3 w-3" aria-hidden="true" />
+                        <span>{mb.disabled ? "Enable" : "Pause"}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteMailbox(mb)}
+                        aria-label={`Delete mailbox ${mb.address}`}
+                        className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl border border-white/[0.08] bg-[#171f1e] text-[#a7b8b1] transition-colors duration-150 hover:border-rose-400/45 hover:bg-[#2a131a] hover:text-rose-300 ${FOCUS_RING}`}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+                  </article>
+                );
+              })
+            )}
+          </div>
+        </section>
+      </div>
 
       {/* Create Custom Email Modal */}
       {createEmailOpen && (
@@ -793,11 +1158,11 @@ export function MailboxesPageView() {
           role="dialog"
           aria-modal="true"
           aria-label="Create custom email in Mailflare"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
         >
           <form
             onSubmit={handleCreateCustomEmail}
-            className="w-full max-w-md rounded-2xl border border-[#9bd9b2]/20 bg-[#111717] p-5 shadow-2xl"
+            className="w-full max-w-md rounded-2xl border border-[#9bd9b2]/25 bg-[#111918] p-5 shadow-2xl"
           >
             <div className="mb-3 flex items-center justify-between">
               <h2 className="text-sm font-semibold text-white">
@@ -807,15 +1172,15 @@ export function MailboxesPageView() {
                 type="button"
                 onClick={() => setCreateEmailOpen(false)}
                 aria-label="Close modal"
-                className="flex h-6 w-6 items-center justify-center rounded-md text-[#8b9892] hover:bg-white/[0.06] hover:text-white"
+                className={`flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[#a7b8b1] hover:bg-white/[0.08] hover:text-white ${FOCUS_RING}`}
               >
-                <X className="h-3.5 w-3.5" />
+                <X className="h-4 w-4" aria-hidden="true" />
               </button>
             </div>
 
             <div className="flex flex-col gap-3 text-xs">
               <div>
-                <span className="mb-1.5 block text-[11px] text-[#8b9892]">
+                <span className="mb-1.5 block text-[11px] font-medium text-[#b2c2bb]">
                   Select Authenticated Domain
                 </span>
                 <div className="grid grid-cols-1 gap-1.5">
@@ -824,17 +1189,18 @@ export function MailboxesPageView() {
                       key={dom.id}
                       type="button"
                       onClick={() => setSelectedDomainId(dom.id)}
-                      className={`flex items-center justify-between rounded-xl border px-3 py-2 text-left ${
+                      className={`flex cursor-pointer items-center justify-between rounded-xl border px-3 py-2 text-left transition-colors ${
                         selectedDomainId === dom.id
-                          ? "border-[#bcff01]/45 bg-[#1a2e1f] text-[#bcff01]"
-                          : "border-white/[0.07] bg-[#0b100f] text-[#cdd7d3]"
-                      }`}
+                          ? "border-[#bcff01]/50 bg-[#1a2e1f] text-[#bcff01]"
+                          : "border-white/[0.08] bg-[#0b100f] text-[#cdd7d3] hover:border-white/[0.18]"
+                      } ${FOCUS_RING}`}
                     >
-                      <span className="font-mono font-medium">
+                      <span className="font-mono font-semibold">
                         @{dom.hostname}
                       </span>
-                      <span className="text-[10.5px] opacity-80">
-                        {(rules[dom.hostname] ?? []).join(", ") || "All campaigns"}
+                      <span className="text-[11px] text-[#a7b8b1]">
+                        {(rules[dom.hostname] ?? []).join(", ") ||
+                          "All campaigns"}
                       </span>
                     </button>
                   ))}
@@ -844,11 +1210,11 @@ export function MailboxesPageView() {
               <div>
                 <label
                   htmlFor="custom-email-prefix"
-                  className="mb-1 block text-[11px] text-[#8b9892]"
+                  className="mb-1 block text-[11px] font-medium text-[#b2c2bb]"
                 >
                   Email Prefix (before @)
                 </label>
-                <div className="flex items-center rounded-xl border border-white/[0.08] bg-[#0b100f] px-3 py-2 focus-within:border-[#bcff01]/45">
+                <div className="flex items-center rounded-xl border border-white/[0.1] bg-[#090e0d] px-3 py-2 focus-within:border-[#bcff01]/55">
                   <input
                     id="custom-email-prefix"
                     name="localPart"
@@ -857,9 +1223,9 @@ export function MailboxesPageView() {
                     value={localPart}
                     onChange={(e) => setLocalPart(e.target.value)}
                     placeholder="e.g. outreach"
-                    className="min-w-0 flex-1 bg-transparent font-mono text-[#eef2f0] focus:outline-none"
+                    className="min-w-0 flex-1 bg-transparent font-mono text-[#eef2f0] placeholder:text-[#7c8c86] focus:outline-none"
                   />
-                  <span className="font-mono text-[#7c8c86]">
+                  <span className="font-mono text-[#a7b8b1]">
                     @{selectedDomainObj?.hostname ?? "domain"}
                   </span>
                 </div>
@@ -868,7 +1234,7 @@ export function MailboxesPageView() {
               <div>
                 <label
                   htmlFor="custom-email-display"
-                  className="mb-1 block text-[11px] text-[#8b9892]"
+                  className="mb-1 block text-[11px] font-medium text-[#b2c2bb]"
                 >
                   Sender Display Name
                 </label>
@@ -879,12 +1245,12 @@ export function MailboxesPageView() {
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
                   placeholder="e.g. Sohail Outreach"
-                  className="w-full rounded-xl border border-white/[0.08] bg-[#0b100f] px-3 py-2 text-[#eef2f0] focus:border-[#bcff01]/45 focus:outline-none"
+                  className={`w-full rounded-xl border border-white/[0.1] bg-[#090e0d] px-3 py-2 text-[#eef2f0] placeholder:text-[#7c8c86] focus:border-[#bcff01]/55 focus:outline-none ${FOCUS_RING}`}
                 />
               </div>
 
               {createError && (
-                <p className="rounded-lg border border-rose-400/35 bg-[#2a131a] px-3 py-1.5 text-[11px] text-rose-300">
+                <p className="rounded-lg border border-rose-400/35 bg-[#2a131a] px-3 py-1.5 text-[11px] text-rose-200">
                   {createError}
                 </p>
               )}
@@ -894,14 +1260,14 @@ export function MailboxesPageView() {
               <button
                 type="button"
                 onClick={() => setCreateEmailOpen(false)}
-                className="rounded-lg px-3 py-1.5 text-xs text-[#8b9892] hover:text-white"
+                className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs text-[#a7b8b1] hover:text-white ${FOCUS_RING}`}
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={submitting}
-                className="rounded-xl bg-[#d6feb8] px-4 py-2 text-xs font-semibold text-[#050908] hover:bg-[#bcff01] disabled:opacity-60"
+                className={`cursor-pointer rounded-xl bg-[#d6feb8] px-4 py-2 text-xs font-semibold text-[#050908] hover:bg-[#bcff01] disabled:cursor-not-allowed disabled:opacity-60 ${FOCUS_RING}`}
               >
                 {submitting ? "Creating..." : "Create Mailbox"}
               </button>
@@ -916,11 +1282,11 @@ export function MailboxesPageView() {
           role="dialog"
           aria-modal="true"
           aria-label="Connect domain in Mailflare"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
         >
           <form
             onSubmit={handleConnectDomain}
-            className="w-full max-w-md rounded-2xl border border-[#9bd9b2]/20 bg-[#111717] p-5 shadow-2xl"
+            className="w-full max-w-md rounded-2xl border border-[#9bd9b2]/25 bg-[#111918] p-5 shadow-2xl"
           >
             <div className="mb-3 flex items-center justify-between">
               <h2 className="text-sm font-semibold text-white">
@@ -930,20 +1296,20 @@ export function MailboxesPageView() {
                 type="button"
                 onClick={() => setConnectDomainOpen(false)}
                 aria-label="Close modal"
-                className="flex h-6 w-6 items-center justify-center rounded-md text-[#8b9892] hover:bg-white/[0.06] hover:text-white"
+                className={`flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[#a7b8b1] hover:bg-white/[0.08] hover:text-white ${FOCUS_RING}`}
               >
-                <X className="h-3.5 w-3.5" />
+                <X className="h-4 w-4" aria-hidden="true" />
               </button>
             </div>
 
-            <p className="mb-3 text-xs text-[#8b9892]">
+            <p className="mb-3 text-xs text-[#b2c2bb]">
               Mailflare automatically provisions Cloudflare routing &amp; sending
               records for domains in your Cloudflare zone.
             </p>
 
             <label
               htmlFor="connect-domain-input"
-              className="mb-1 block text-[11px] text-[#8b9892]"
+              className="mb-1 block text-[11px] font-medium text-[#b2c2bb]"
             >
               Domain or Subdomain Hostname
             </label>
@@ -955,11 +1321,11 @@ export function MailboxesPageView() {
               value={newHostname}
               onChange={(e) => setNewHostname(e.target.value)}
               placeholder="e.g. outreach.devsohail.tech"
-              className="w-full rounded-xl border border-white/[0.08] bg-[#0b100f] px-3 py-2 font-mono text-xs text-[#eef2f0] focus:border-[#bcff01]/45 focus:outline-none"
+              className={`w-full rounded-xl border border-white/[0.1] bg-[#090e0d] px-3 py-2 font-mono text-xs text-[#eef2f0] placeholder:text-[#7c8c86] focus:border-[#bcff01]/55 focus:outline-none ${FOCUS_RING}`}
             />
 
             {domainError && (
-              <p className="mt-2 rounded-lg border border-rose-400/35 bg-[#2a131a] px-3 py-1.5 text-[11px] text-rose-300">
+              <p className="mt-2 rounded-lg border border-rose-400/35 bg-[#2a131a] px-3 py-1.5 text-[11px] text-rose-200">
                 {domainError}
               </p>
             )}
@@ -968,14 +1334,14 @@ export function MailboxesPageView() {
               <button
                 type="button"
                 onClick={() => setConnectDomainOpen(false)}
-                className="rounded-lg px-3 py-1.5 text-xs text-[#8b9892] hover:text-white"
+                className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs text-[#a7b8b1] hover:text-white ${FOCUS_RING}`}
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={submitting}
-                className="rounded-xl bg-[#d6feb8] px-4 py-2 text-xs font-semibold text-[#050908] hover:bg-[#bcff01] disabled:opacity-60"
+                className={`cursor-pointer rounded-xl bg-[#d6feb8] px-4 py-2 text-xs font-semibold text-[#050908] hover:bg-[#bcff01] disabled:cursor-not-allowed disabled:opacity-60 ${FOCUS_RING}`}
               >
                 {submitting ? "Connecting..." : "Connect Domain"}
               </button>
@@ -990,11 +1356,11 @@ export function MailboxesPageView() {
           role="dialog"
           aria-modal="true"
           aria-label="Configure Mailflare API keys and webhook"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
         >
           <form
             onSubmit={handleSaveIntegrationKeys}
-            className="w-full max-w-md rounded-2xl border border-[#9bd9b2]/20 bg-[#111717] p-5 shadow-2xl"
+            className="w-full max-w-md rounded-2xl border border-[#9bd9b2]/25 bg-[#111918] p-5 shadow-2xl"
           >
             <div className="mb-3 flex items-center justify-between">
               <h2 className="text-sm font-semibold text-white">
@@ -1004,31 +1370,34 @@ export function MailboxesPageView() {
                 type="button"
                 onClick={() => setKeysModalOpen(false)}
                 aria-label="Close modal"
-                className="flex h-6 w-6 items-center justify-center rounded-md text-[#8b9892] hover:bg-white/[0.06] hover:text-white"
+                className={`flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[#a7b8b1] hover:bg-white/[0.08] hover:text-white ${FOCUS_RING}`}
               >
-                <X className="h-3.5 w-3.5" />
+                <X className="h-4 w-4" aria-hidden="true" />
               </button>
             </div>
 
             <div className="flex flex-col gap-3 text-xs">
-              <div className="rounded-xl border border-white/[0.07] bg-[#0b100f] p-3">
-                <span className="text-[10.5px] font-medium text-[#7c8c86]">
+              <div className="rounded-xl border border-white/[0.08] bg-[#090e0d] p-3">
+                <span className="text-[11px] font-medium text-[#a7b8b1]">
                   Inbound Webhook Endpoint (paste in Mailflare Admin → Webhooks)
                 </span>
-                <div className="mt-1 flex items-center justify-between gap-2">
+                <div className="mt-1.5 flex items-center justify-between gap-2">
                   <code className="truncate font-mono text-[11px] text-[#bcff01]">
-                    {integration?.inboundWebhookUrl ??
-                      "https://leads.devsohail.tech/api/inbound/email"}
+                    {publicWebhookUrl}
                   </code>
                   <button
                     type="button"
                     onClick={handleCopyWebhook}
-                    className="shrink-0 rounded-md border border-white/[0.1] bg-[#161e1d] px-2 py-1 text-[10.5px] text-[#cdd7d3] hover:text-white"
+                    aria-label="Copy webhook endpoint"
+                    className={`shrink-0 cursor-pointer rounded-md border border-white/[0.12] bg-[#16201e] px-2 py-1 text-[10.5px] text-[#d8e3de] hover:text-white ${FOCUS_RING}`}
                   >
                     {copiedWebhook ? (
-                      <Check className="h-3 w-3 text-[#bcff01]" />
+                      <Check
+                        className="h-3 w-3 text-[#bcff01]"
+                        aria-hidden="true"
+                      />
                     ) : (
-                      <Copy className="h-3 w-3" />
+                      <Copy className="h-3 w-3" aria-hidden="true" />
                     )}
                   </button>
                 </div>
@@ -1037,7 +1406,7 @@ export function MailboxesPageView() {
               <div>
                 <label
                   htmlFor="mf-base-url"
-                  className="mb-1 block text-[11px] text-[#8b9892]"
+                  className="mb-1 block text-[11px] font-medium text-[#b2c2bb]"
                 >
                   Mailflare Server Base URL
                 </label>
@@ -1048,14 +1417,14 @@ export function MailboxesPageView() {
                   value={keyBaseUrl}
                   onChange={(e) => setKeyBaseUrl(e.target.value)}
                   placeholder="https://mail.devsohail.tech"
-                  className="w-full rounded-xl border border-white/[0.08] bg-[#0b100f] px-3 py-2 font-mono text-[#eef2f0] focus:border-[#bcff01]/45 focus:outline-none"
+                  className={`w-full rounded-xl border border-white/[0.1] bg-[#090e0d] px-3 py-2 font-mono text-[#eef2f0] focus:border-[#bcff01]/55 focus:outline-none ${FOCUS_RING}`}
                 />
               </div>
 
               <div>
                 <label
                   htmlFor="mf-personal-key"
-                  className="mb-1 flex items-center justify-between text-[11px] text-[#8b9892]"
+                  className="mb-1 flex items-center justify-between text-[11px] font-medium text-[#b2c2bb]"
                 >
                   <span>Personal Send API Key (Settings → API keys)</span>
                   <span
@@ -1075,14 +1444,14 @@ export function MailboxesPageView() {
                   value={keyPersonal}
                   onChange={(e) => setKeyPersonal(e.target.value)}
                   placeholder="Leave blank to keep current key"
-                  className="w-full rounded-xl border border-white/[0.08] bg-[#0b100f] px-3 py-2 font-mono text-[#eef2f0] focus:border-[#bcff01]/45 focus:outline-none"
+                  className={`w-full rounded-xl border border-white/[0.1] bg-[#090e0d] px-3 py-2 font-mono text-[#eef2f0] focus:border-[#bcff01]/55 focus:outline-none ${FOCUS_RING}`}
                 />
               </div>
 
               <div>
                 <label
                   htmlFor="mf-webhook-secret"
-                  className="mb-1 flex items-center justify-between text-[11px] text-[#8b9892]"
+                  className="mb-1 flex items-center justify-between text-[11px] font-medium text-[#b2c2bb]"
                 >
                   <span>Webhook Signing Secret</span>
                   <span
@@ -1102,14 +1471,14 @@ export function MailboxesPageView() {
                   value={keyWebhook}
                   onChange={(e) => setKeyWebhook(e.target.value)}
                   placeholder="whsec_... (leave blank to keep current)"
-                  className="w-full rounded-xl border border-white/[0.08] bg-[#0b100f] px-3 py-2 font-mono text-[#eef2f0] focus:border-[#bcff01]/45 focus:outline-none"
+                  className={`w-full rounded-xl border border-white/[0.1] bg-[#090e0d] px-3 py-2 font-mono text-[#eef2f0] focus:border-[#bcff01]/55 focus:outline-none ${FOCUS_RING}`}
                 />
               </div>
 
               <div>
                 <label
                   htmlFor="mf-admin-key"
-                  className="mb-1 flex items-center justify-between text-[11px] text-[#8b9892]"
+                  className="mb-1 flex items-center justify-between text-[11px] font-medium text-[#b2c2bb]"
                 >
                   <span>Admin API Key (domains &amp; mailboxes)</span>
                   <span
@@ -1129,7 +1498,7 @@ export function MailboxesPageView() {
                   value={keyAdmin}
                   onChange={(e) => setKeyAdmin(e.target.value)}
                   placeholder="Leave blank to keep current admin key"
-                  className="w-full rounded-xl border border-white/[0.08] bg-[#0b100f] px-3 py-2 font-mono text-[#eef2f0] focus:border-[#bcff01]/45 focus:outline-none"
+                  className={`w-full rounded-xl border border-white/[0.1] bg-[#090e0d] px-3 py-2 font-mono text-[#eef2f0] focus:border-[#bcff01]/55 focus:outline-none ${FOCUS_RING}`}
                 />
               </div>
             </div>
@@ -1138,14 +1507,14 @@ export function MailboxesPageView() {
               <button
                 type="button"
                 onClick={() => setKeysModalOpen(false)}
-                className="rounded-lg px-3 py-1.5 text-xs text-[#8b9892] hover:text-white"
+                className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs text-[#a7b8b1] hover:text-white ${FOCUS_RING}`}
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={submitting}
-                className="rounded-xl bg-[#d6feb8] px-4 py-2 text-xs font-semibold text-[#050908] hover:bg-[#bcff01] disabled:opacity-60"
+                className={`cursor-pointer rounded-xl bg-[#d6feb8] px-4 py-2 text-xs font-semibold text-[#050908] hover:bg-[#bcff01] disabled:cursor-not-allowed disabled:opacity-60 ${FOCUS_RING}`}
               >
                 {submitting ? "Saving..." : "Save Credentials"}
               </button>
