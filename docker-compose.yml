@@ -1,0 +1,37 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: leaddesk-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-leaddesk}
+      POSTGRES_USER: ${POSTGRES_USER:-leaddesk}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-leaddesk_prod_pass}
+    volumes:
+      - leaddesk_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-leaddesk} -d ${POSTGRES_DB:-leaddesk}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: leaddesk-web
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:3100:3000"
+    env_file:
+      - .env.production
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-leaddesk}:${POSTGRES_PASSWORD:-leaddesk_prod_pass}@postgres:5432/${POSTGRES_DB:-leaddesk}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+volumes:
+  leaddesk_pgdata:
