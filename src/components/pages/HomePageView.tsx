@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { CheckCircle2 } from "lucide-react";
 import { SYSTEM_NODES } from "@/config/navigation";
+import { ROLE_DEFINITIONS } from "@/config/users";
 import { useWorkspace } from "@/components/layout/WorkspaceContext";
 
 interface HealthNode {
@@ -11,7 +12,7 @@ interface HealthNode {
 }
 
 export function HomePageView() {
-  const { greeting, userStatus } = useWorkspace();
+  const { greeting, userStatus, activeUser } = useWorkspace();
   const [showSystemDetails, setShowSystemDetails] = useState(false);
   const [nodes, setNodes] = useState<HealthNode[]>(SYSTEM_NODES);
 
@@ -83,7 +84,7 @@ export function HomePageView() {
             textShadow: "0 0 34px rgba(188, 255, 1, 0.24)",
           }}
         >
-          Sohail Shabbir.
+          {activeUser.name}.
         </span>
       </h1>
 
@@ -100,14 +101,21 @@ export function HomePageView() {
             boxShadow: "0 0 18px rgba(188, 255, 1, 0.2)",
           }}
         >
-          SS
+          {activeUser.initials}
         </div>
-        <div className="pr-4 text-left">
-          <p className="text-[13.5px] font-semibold leading-tight text-[#eef2f0]">
-            Sohail Shabbir
-          </p>
+        <div className="pr-3 text-left">
+          <div className="flex items-center gap-2">
+            <p className="text-[13.5px] font-semibold leading-tight text-[#eef2f0]">
+              {activeUser.name}
+            </p>
+            <span
+              className={`rounded-md border px-1.5 py-0.5 font-mono text-[9.5px] font-semibold ${ROLE_DEFINITIONS[activeUser.role].badgeClasses}`}
+            >
+              {activeUser.role}
+            </span>
+          </div>
           <p className="mt-0.5 text-[11.5px] text-[#8d9b95]">
-            Developer &amp; Administrator
+            {activeUser.title}
           </p>
         </div>
         <span

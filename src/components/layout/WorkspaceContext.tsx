@@ -1,7 +1,7 @@
 "use client";
 
 import React, { createContext, useContext } from "react";
-import type { NavSectionId, UserAvailability } from "@/types";
+import type { NavSectionId, UserAvailability, WorkspaceUser } from "@/types";
 
 interface WorkspaceContextValue {
   greeting: string;
@@ -9,6 +9,10 @@ interface WorkspaceContextValue {
   inboxUnreadCount: number;
   setInboxUnreadCount: (count: number) => void;
   navigateTo: (section: NavSectionId) => void;
+  activeUser: WorkspaceUser;
+  workspaceUsers: WorkspaceUser[];
+  switchActiveUser: (userId: string) => Promise<void>;
+  refreshWorkspaceUsers: () => Promise<void>;
 }
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);

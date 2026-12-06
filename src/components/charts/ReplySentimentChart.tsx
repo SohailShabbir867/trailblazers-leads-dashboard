@@ -11,11 +11,16 @@ import type { TimeframeKey } from "@/types";
 interface ReplySentimentChartProps {
   campaignFactor?: number;
   campaignName: string;
+  liveSentiment?: {
+    positive: number;
+    neutral: number;
+    negative: number;
+  };
 }
 
 export function ReplySentimentChart({
-  campaignFactor = 1,
   campaignName,
+  liveSentiment,
 }: ReplySentimentChartProps) {
   const [timeframe, setTimeframe] = useState<TimeframeKey>("7D");
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
@@ -30,13 +35,25 @@ export function ReplySentimentChart({
   });
 
   const data = useMemo(() => {
-    return BASE_SENTIMENT_SERIES[timeframe].map((pt) => ({
-      label: pt.label,
-      positive: Math.max(4, Math.round(pt.positive * campaignFactor)),
-      neutral: Math.max(3, Math.round(pt.neutral * campaignFactor)),
-      negative: Math.max(2, Math.round(pt.negative * campaignFactor)),
-    }));
-  }, [timeframe, campaignFactor]);
+    const base = BASE_SENTIMENT_SERIES[timeframe];
+    return base.map((pt, idx) => {
+      const isLast = idx === base.length - 1;
+      if (isLast && liveSentiment) {
+        return {
+          label: pt.label,
+          positive: liveSentiment.positive,
+          neutral: liveSentiment.neutral,
+          negative: liveSentiment.negative,
+        };
+      }
+      return {
+        label: pt.label,
+        positive: pt.positive,
+        neutral: pt.neutral,
+        negative: pt.negative,
+      };
+    });
+  }, [timeframe, liveSentiment]);
 
   const totals = useMemo(() => {
     const positive = data.reduce((sum, d) => sum + d.positive, 0);

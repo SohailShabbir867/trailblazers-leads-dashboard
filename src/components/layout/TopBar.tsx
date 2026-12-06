@@ -14,23 +14,36 @@ import {
   Check,
 } from "lucide-react";
 import { INITIAL_NOTIFICATIONS } from "@/config/notifications";
-import type { NotificationItem, UserAvailability } from "@/types";
+import { ROLE_DEFINITIONS } from "@/config/users";
+import type {
+  NotificationItem,
+  UserAvailability,
+  WorkspaceUser,
+} from "@/types";
 
 interface TopBarProps {
+  activeUser: WorkspaceUser;
+  workspaceUsers: WorkspaceUser[];
+  onSwitchUser: (userId: string) => void;
   userStatus: UserAvailability;
   onToggleUserStatus: () => void;
   animationsEnabled: boolean;
   onToggleAnimations: () => void;
   onOpenSettings: () => void;
+  onOpenUsers: () => void;
   onLogout: () => void;
 }
 
 export function TopBar({
+  activeUser,
+  workspaceUsers,
+  onSwitchUser,
   userStatus,
   onToggleUserStatus,
   animationsEnabled,
   onToggleAnimations,
   onOpenSettings,
+  onOpenUsers,
   onLogout,
 }: TopBarProps) {
   const [openMenu, setOpenMenu] = useState<"notifications" | "profile" | null>(
@@ -77,7 +90,7 @@ export function TopBar({
 
   const handleCopyEmail = async () => {
     try {
-      await navigator.clipboard.writeText("sohail@devsohail.tech");
+      await navigator.clipboard.writeText(activeUser.email);
       setCopiedEmail(true);
       setTimeout(() => setCopiedEmail(false), 1800);
     } catch {
@@ -192,7 +205,7 @@ export function TopBar({
             } backdrop-blur-xl`}
           >
             <span className="flex h-7 w-7 items-center justify-center rounded-full border border-[#bcff01]/65 bg-[#090e0d] text-[11px] font-semibold tracking-tight text-[#bcff01]">
-              SS
+              {activeUser.initials}
             </span>
             <ChevronDown
               className={`h-3.5 w-3.5 text-[#8b9892] transition-transform duration-150 ${
@@ -202,17 +215,24 @@ export function TopBar({
           </button>
 
           {openMenu === "profile" && (
-            <div className="absolute right-0 mt-2.5 w-68 rounded-2xl border border-[#9bd9b2]/15 bg-[#111717]/95 p-2 shadow-[0_24px_60px_rgba(0,0,0,0.8)] backdrop-blur-xl">
+            <div className="absolute right-0 mt-2.5 w-72 rounded-2xl border border-[#9bd9b2]/15 bg-[#111717]/95 p-2 shadow-[0_24px_60px_rgba(0,0,0,0.8)] backdrop-blur-xl">
               <div className="flex items-center gap-3 rounded-xl bg-[#18201f] px-3 py-2.5">
                 <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#bcff01]/65 bg-[#090e0d] text-xs font-semibold text-[#bcff01]">
-                  SS
+                  {activeUser.initials}
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-semibold text-[#eef2f0]">
-                    Sohail Shabbir
-                  </p>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="truncate text-sm font-semibold text-[#eef2f0]">
+                      {activeUser.name}
+                    </p>
+                    <span
+                      className={`shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-[9.5px] font-semibold ${ROLE_DEFINITIONS[activeUser.role].badgeClasses}`}
+                    >
+                      {activeUser.role}
+                    </span>
+                  </div>
                   <p className="truncate text-[11px] text-[#8b9892]">
-                    Super Admin · devsohail.tech
+                    {activeUser.title}
                   </p>
                 </div>
               </div>
@@ -225,7 +245,7 @@ export function TopBar({
                 >
                   <span className="flex items-center gap-2.5">
                     <User className="h-3.5 w-3.5 text-[#8b9892]" />
-                    <span>sohail@devsohail.tech</span>
+                    <span className="truncate">{activeUser.email}</span>
                   </span>
                   {copiedEmail ? (
                     <Check className="h-3.5 w-3.5 text-[#bcff01]" />
@@ -275,18 +295,72 @@ export function TopBar({
                   </span>
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOpenMenu(null);
-                    onOpenSettings();
-                  }}
-                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs text-[#cdd7d3] transition-colors hover:bg-[#1a2221] hover:text-white"
-                >
-                  <ShieldCheck className="h-3.5 w-3.5 text-[#8b9892]" />
-                  <span>Workspace &amp; access</span>
-                </button>
+                {activeUser.role === "Admin" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      onOpenUsers();
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs text-[#cdd7d3] transition-colors hover:bg-[#1a2221] hover:text-white"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5 text-[#8b9892]" />
+                    <span>Users &amp; roles</span>
+                  </button>
+                )}
+
+                {activeUser.role === "Admin" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      onOpenSettings();
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs text-[#cdd7d3] transition-colors hover:bg-[#1a2221] hover:text-white"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5 text-[#8b9892]" />
+                    <span>Workspace &amp; access</span>
+                  </button>
+                )}
               </div>
+
+              {/* Quick Switch Role Persona */}
+              {workspaceUsers.length > 1 && (
+                <div className="mt-1.5 border-b border-[#9bd9b2]/10 pb-1.5">
+                  <p className="px-3 py-1 font-mono text-[10px] tracking-wider text-[#7c8c86] uppercase">
+                    Switch Role Preview
+                  </p>
+                  <div className="flex max-h-36 flex-col gap-0.5 overflow-y-auto">
+                    {workspaceUsers
+                      .filter((u) => u.status === "Active")
+                      .map((u) => {
+                        const isCurrent = u.id === activeUser.id;
+                        return (
+                          <button
+                            key={u.id}
+                            type="button"
+                            onClick={() => {
+                              onSwitchUser(u.id);
+                              setOpenMenu(null);
+                            }}
+                            className={`flex w-full items-center justify-between rounded-lg px-3 py-1.5 text-left text-[11.5px] transition-colors ${
+                              isCurrent
+                                ? "bg-[#2a4c3c]/55 font-medium text-[#bcff01]"
+                                : "text-[#cdd7d3] hover:bg-[#1a2221]"
+                            }`}
+                          >
+                            <span className="truncate">{u.name}</span>
+                            <span
+                              className={`rounded border px-1.5 py-0.5 font-mono text-[9.5px] ${ROLE_DEFINITIONS[u.role].badgeClasses}`}
+                            >
+                              {u.role}
+                            </span>
+                          </button>
+                        );
+                      })}
+                  </div>
+                </div>
+              )}
 
               <div className="mt-1.5">
                 <button
