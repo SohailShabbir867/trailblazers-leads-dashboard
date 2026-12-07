@@ -67,6 +67,37 @@ export function toPublicMailflareConfig(
   };
 }
 
+function formatMailflareError(
+  parsed: Record<string, unknown> | null,
+  status: number
+): string {
+  if (!parsed) return `Mailflare returned HTTP ${status}`;
+  if (typeof parsed.error === "string" && parsed.error.trim()) {
+    return parsed.error;
+  }
+  if (typeof parsed.message === "string" && parsed.message.trim()) {
+    return parsed.message;
+  }
+  if (parsed.error && typeof parsed.error === "object") {
+    const errObj = parsed.error as {
+      formErrors?: string[];
+      fieldErrors?: Record<string, string[]>;
+    };
+    const flat: string[] = [];
+    if (Array.isArray(errObj.formErrors)) flat.push(...errObj.formErrors);
+    if (errObj.fieldErrors && typeof errObj.fieldErrors === "object") {
+      for (const [k, vals] of Object.entries(errObj.fieldErrors)) {
+        if (Array.isArray(vals) && vals.length > 0) {
+          flat.push(`${k}: ${vals.join(", ")}`);
+        }
+      }
+    }
+    if (flat.length > 0) return flat.join(" · ");
+    return JSON.stringify(parsed.error);
+  }
+  return `Mailflare returned HTTP ${status}`;
+}
+
 async function mailflareFetch<T>(
   baseUrl: string,
   apiKey: string,
@@ -84,7 +115,7 @@ async function mailflareFetch<T>(
   try {
     const res = await fetch(`${baseUrl}${endpointPath}`, {
       ...init,
-      signal: init?.signal ?? AbortSignal.timeout(15000),
+      signal: init?.signal ?? AbortSignal.timeout(25000),
       headers: {
         Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json",
@@ -102,11 +133,11 @@ async function mailflareFetch<T>(
     }
 
     if (!res.ok) {
-      const msg =
-        (parsed?.error as string | undefined) ||
-        (parsed?.message as string | undefined) ||
-        `Mailflare returned HTTP ${res.status}`;
-      return { ok: false, status: res.status, error: msg };
+      return {
+        ok: false,
+        status: res.status,
+        error: formatMailflareError(parsed, res.status),
+      };
     }
 
     return { ok: true, status: res.status, data: parsed as T };

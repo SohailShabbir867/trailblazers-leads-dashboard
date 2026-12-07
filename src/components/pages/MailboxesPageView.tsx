@@ -68,19 +68,18 @@ export function MailboxesPageView() {
   const [domainFilter, setDomainFilter] = useState<string>("All");
   const [mailboxSearch, setMailboxSearch] = useState("");
 
-  // Create Custom Email modal
+  // Create Custom Email modal (Step 1)
   const [createEmailOpen, setCreateEmailOpen] = useState(false);
   const [selectedDomainId, setSelectedDomainId] = useState("");
   const [localPart, setLocalPart] = useState("");
   const [displayName, setDisplayName] = useState("");
-  const [createGmailAddress, setCreateGmailAddress] = useState("");
-  const [createAppPassword, setCreateAppPassword] = useState("");
   const [createError, setCreateError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  // Per-mailbox Google App Password modal
+  // Per-mailbox Google App Password modal (Step 2)
   const [smtpModalMailbox, setSmtpModalMailbox] =
     useState<MailflareMailbox | null>(null);
+  const [smtpJustCreated, setSmtpJustCreated] = useState(false);
   const [smtpGmail, setSmtpGmail] = useState("");
   const [smtpPassword, setSmtpPassword] = useState("");
   const [smtpSenderName, setSmtpSenderName] = useState("");
@@ -206,28 +205,65 @@ export function MailboxesPageView() {
           localPart: cleanedLocal,
           displayName: displayName.trim(),
           type: "personal",
-          ...(createGmailAddress.trim() && createAppPassword.trim()
-            ? {
-                gmailAddress: createGmailAddress.trim(),
-                appPassword: createAppPassword.trim(),
-              }
-            : {}),
         }),
       });
-      const data = await res.json();
+      const rawText = await res.text();
+      let data: {
+        error?: unknown;
+        mailbox?: Partial<MailflareMailbox>;
+      } = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        data = {};
+      }
+
       if (!res.ok) {
-        setCreateError(data.error ?? "Failed to create custom email");
+        const errMsg =
+          typeof data.error === "string"
+            ? data.error
+            : data.error
+              ? JSON.stringify(data.error)
+              : `Failed to create custom email (HTTP ${res.status})`;
+        setCreateError(errMsg);
         return;
       }
+
+      const domHost = selectedDomainObj?.hostname ?? "";
+      const createdAddress =
+        data.mailbox?.address ||
+        (data.mailbox?.localPart && data.mailbox?.hostname
+          ? `${data.mailbox.localPart}@${data.mailbox.hostname}`
+          : domHost
+            ? `${cleanedLocal}@${domHost}`
+            : cleanedLocal);
+      const createdDisplay = displayName.trim();
+
       setCreateEmailOpen(false);
       setLocalPart("");
       setDisplayName("");
-      setCreateGmailAddress("");
-      setCreateAppPassword("");
       await refreshData();
-      showToast("Custom email created & linked");
-    } catch {
-      setCreateError("Network error while creating mailbox");
+      showToast(`Created ${createdAddress} in Mailflare`);
+
+      openSmtpModalForMailbox(
+        {
+          id: data.mailbox?.id ?? createdAddress,
+          domainId: selectedDomainId,
+          localPart: cleanedLocal,
+          hostname: data.mailbox?.hostname ?? domHost,
+          address: createdAddress,
+          displayName: createdDisplay || null,
+          type: "personal",
+          disabled: false,
+        },
+        true
+      );
+    } catch (err) {
+      setCreateError(
+        err instanceof Error
+          ? `Request failed: ${err.message}`
+          : "Network error while creating mailbox"
+      );
     } finally {
       setSubmitting(false);
     }
@@ -479,8 +515,12 @@ export function MailboxesPageView() {
     [mailboxes, mailboxSmtp]
   );
 
-  const openSmtpModalForMailbox = (mb: MailflareMailbox) => {
+  const openSmtpModalForMailbox = (
+    mb: MailflareMailbox,
+    justCreated = false
+  ) => {
     const existing = mailboxSmtp[mb.address.toLowerCase()];
+    setSmtpJustCreated(justCreated);
     setSmtpModalMailbox(mb);
     setSmtpGmail(existing?.gmailAddress ?? "");
     setSmtpSenderName(existing?.senderName ?? mb.displayName ?? "");
@@ -505,17 +545,30 @@ export function MailboxesPageView() {
           verify: true,
         }),
       });
-      const data = await res.json();
+      const raw = await res.text();
+      let data: { error?: string; mailboxSmtp?: Record<string, MailboxSmtpPublic> } = {};
+      try {
+        data = raw ? JSON.parse(raw) : {};
+      } catch {
+        data = {};
+      }
       if (!res.ok) {
-        setSmtpError(data.error ?? "Unable to verify Gmail App Password");
+        setSmtpError(
+          data.error ?? `Unable to verify Gmail App Password (HTTP ${res.status})`
+        );
         return;
       }
       if (data.mailboxSmtp) setMailboxSmtp(data.mailboxSmtp);
       setSmtpModalMailbox(null);
+      setSmtpJustCreated(false);
       setSmtpPassword("");
       showToast(`Gmail SMTP verified for ${smtpModalMailbox.address}`);
-    } catch {
-      setSmtpError("Network error while verifying Gmail SMTP");
+    } catch (err) {
+      setSmtpError(
+        err instanceof Error
+          ? `Request failed: ${err.message}`
+          : "Network error while verifying Gmail SMTP"
+      );
     } finally {
       setSubmitting(false);
     }
@@ -1384,33 +1437,11 @@ export function MailboxesPageView() {
                 />
               </div>
 
-              <div className="rounded-xl border border-white/[0.08] bg-[#0a100f] p-3">
-                <span className="mb-1.5 block text-[11px] font-semibold text-[#9bd9b2]">
-                  Google App Password SMTP (Per-Mailbox Sender)
-                </span>
-                <div className="flex flex-col gap-2">
-                  <input
-                    id="create-gmail-address"
-                    name="createGmailAddress"
-                    type="email"
-                    value={createGmailAddress}
-                    onChange={(e) => setCreateGmailAddress(e.target.value)}
-                    placeholder="Gmail account (e.g. sohailshabbir0347@gmail.com)"
-                    className={`w-full rounded-lg border border-white/[0.09] bg-[#060a09] px-2.5 py-1.5 font-mono text-[11.5px] text-[#eef2f0] placeholder:text-[#7c8c86] focus:border-[#bcff01]/55 focus:outline-none ${FOCUS_RING}`}
-                  />
-                  <input
-                    id="create-app-password"
-                    name="createAppPassword"
-                    type="password"
-                    value={createAppPassword}
-                    onChange={(e) => setCreateAppPassword(e.target.value)}
-                    placeholder="16-char Google App Password (verified on save)"
-                    className={`w-full rounded-lg border border-white/[0.09] bg-[#060a09] px-2.5 py-1.5 font-mono text-[11.5px] text-[#eef2f0] placeholder:text-[#7c8c86] focus:border-[#bcff01]/55 focus:outline-none ${FOCUS_RING}`}
-                  />
-                </div>
-                <p className="mt-1.5 text-[10.5px] text-[#8fa199]">
-                  Add this custom email in that Gmail&apos;s Settings → Accounts → Send mail as first.
-                </p>
+              <div className="rounded-xl border border-white/[0.08] bg-[#0a100f] p-3 text-[11px] leading-relaxed text-[#a7b8b1]">
+                <strong className="text-[#9bd9b2]">Step 1 of 2:</strong> This
+                creates the mailbox in Mailflare so it can receive Gmail&apos;s
+                verification code. Right after creating, link your Gmail App
+                Password in Step 2.
               </div>
 
               {createError && (
@@ -1537,13 +1568,50 @@ export function MailboxesPageView() {
               </div>
               <button
                 type="button"
-                onClick={() => setSmtpModalMailbox(null)}
+                onClick={() => {
+                  setSmtpModalMailbox(null);
+                  setSmtpJustCreated(false);
+                }}
                 aria-label="Close modal"
                 className={`flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[#a7b8b1] hover:bg-white/[0.08] hover:text-white ${FOCUS_RING}`}
               >
                 <X className="h-4 w-4" aria-hidden="true" />
               </button>
             </div>
+
+            {smtpJustCreated && (
+              <div className="mb-3 rounded-xl border border-[#bcff01]/35 bg-[#142419] p-3 text-[11px] leading-relaxed text-[#d7f5be]">
+                <p className="font-semibold text-[#bcff01]">
+                  Step 2 of 2: Mailbox created on Mailflare!
+                </p>
+                <ol className="mt-1 list-decimal space-y-0.5 pl-4 text-[#cde3be]">
+                  <li>
+                    In Gmail <strong>Settings → Accounts → Send mail as</strong>
+                    , add{" "}
+                    <code className="text-white">
+                      {smtpModalMailbox.address}
+                    </code>{" "}
+                    using <code className="text-white">smtp.gmail.com:587</code>.
+                  </li>
+                  <li>
+                    Open{" "}
+                    <a
+                      href={integration?.baseUrl ?? "https://mail.devsohail.tech"}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="underline hover:text-white"
+                    >
+                      Mailflare Webmail
+                    </a>{" "}
+                    to confirm Google&apos;s verification code.
+                  </li>
+                  <li>
+                    Save your Gmail &amp; 16-char App Password below (or click{" "}
+                    <strong>Later</strong> and add it from the mailbox card).
+                  </li>
+                </ol>
+              </div>
+            )}
 
             <p className="mb-3 text-[11.5px] leading-relaxed text-[#a7b8b1]">
               Emails sent from{" "}
@@ -1644,10 +1712,13 @@ export function MailboxesPageView() {
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setSmtpModalMailbox(null)}
+                  onClick={() => {
+                    setSmtpModalMailbox(null);
+                    setSmtpJustCreated(false);
+                  }}
                   className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs text-[#a7b8b1] hover:text-white ${FOCUS_RING}`}
                 >
-                  Cancel
+                  {smtpJustCreated ? "Later" : "Cancel"}
                 </button>
                 <button
                   type="submit"
