@@ -13,9 +13,16 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Lead Desk — Lead Generation System",
+  title: {
+    default: "Lead Desk — Leads CRM & Outreach Workspace",
+    template: "%s · Lead Desk",
+  },
   description:
-    "Private internal workspace for lead discovery, outreach mailboxes, AI-assisted replies, and booked meetings.",
+    "Private CRM workspace for lead discovery, campaign-isolated Mailflare inboxes, team permissions, and booked meetings.",
+  icons: {
+    icon: [{ url: "/icon.svg", type: "image/svg+xml" }],
+    shortcut: ["/icon.svg"],
+  },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
