@@ -84,6 +84,7 @@ async function mailflareFetch<T>(
   try {
     const res = await fetch(`${baseUrl}${endpointPath}`, {
       ...init,
+      signal: init?.signal ?? AbortSignal.timeout(15000),
       headers: {
         Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json",
@@ -269,36 +270,78 @@ export async function sendEmailViaMailflare(
     to: string;
     subject: string;
     text: string;
+    html?: string;
     inReplyTo?: string;
   }
 ): Promise<{
   sent: boolean;
-  mode: "mailflare" | "local_only";
+  mode: "mailflare" | "failed";
+  messageId?: string;
   error?: string;
 }> {
   if (!config.personalApiKey) {
     return {
       sent: false,
-      mode: "local_only",
+      mode: "failed",
       error:
-        "Mailflare Personal API Key (send scope) not set yet — saved locally.",
+        "Personal Send API Key is not configured in Mailboxes → API Keys & Webhook.",
     };
   }
 
   let resolvedMailboxId = payload.mailboxId;
-  if (!resolvedMailboxId && config.adminApiKey) {
+  let matchedMailboxHost = payload.from.split("@")[1]?.toLowerCase() ?? "";
+
+  if (config.adminApiKey) {
     const list = await listMailflareMailboxes(config);
+    if (!list.ok) {
+      return {
+        sent: false,
+        mode: "failed",
+        error: list.error || "Unable to verify sender mailbox with Mailflare",
+      };
+    }
     const match = list.mailboxes.find(
       (m) => m.address.toLowerCase() === payload.from.trim().toLowerCase()
     );
-    resolvedMailboxId = match?.id;
+    if (!match) {
+      return {
+        sent: false,
+        mode: "failed",
+        error: `Mailbox ${payload.from} does not exist on Mailflare`,
+      };
+    }
+    if (match.disabled) {
+      return {
+        sent: false,
+        mode: "failed",
+        error: `Mailbox ${payload.from} is paused/disabled in Mailflare`,
+      };
+    }
+    resolvedMailboxId = match.id;
+    matchedMailboxHost = match.hostname.toLowerCase();
+
+    if (matchedMailboxHost) {
+      const domRes = await listMailflareDomains(config);
+      if (domRes.ok && domRes.data) {
+        const dom = domRes.data.domains.find(
+          (d) => d.hostname.toLowerCase() === matchedMailboxHost
+        );
+        if (dom && dom.sendingEnabled === false) {
+          return {
+            sent: false,
+            mode: "failed",
+            error: `Sending is disabled for domain ${matchedMailboxHost} in Mailflare`,
+          };
+        }
+      }
+    }
   }
 
   if (!resolvedMailboxId) {
     return {
       sent: false,
-      mode: "local_only",
-      error: `Mailbox ${payload.from} was not found in Mailflare`,
+      mode: "failed",
+      error: `Mailbox ${payload.from} could not be resolved in Mailflare (missing Admin Key or mailbox)`,
     };
   }
 
@@ -314,14 +357,40 @@ export async function sendEmailViaMailflare(
         to: payload.to,
         subject: payload.subject,
         text: payload.text,
-        inReplyTo: payload.inReplyTo,
+        ...(payload.html ? { html: payload.html } : {}),
+        ...(payload.inReplyTo ? { inReplyTo: payload.inReplyTo } : {}),
       }),
     }
   );
 
   if (!res.ok) {
-    return { sent: false, mode: "local_only", error: res.error };
+    return {
+      sent: false,
+      mode: "failed",
+      error: res.error || `Mailflare returned HTTP ${res.status}`,
+    };
   }
 
-  return { sent: true, mode: "mailflare" };
+  if (
+    res.data &&
+    (typeof res.data.error === "string" || res.data.status === "failed")
+  ) {
+    return {
+      sent: false,
+      mode: "failed",
+      error:
+        typeof res.data.error === "string"
+          ? res.data.error
+          : "Mailflare reported delivery failure",
+    };
+  }
+
+  const messageId =
+    typeof res.data?.id === "string"
+      ? res.data.id
+      : typeof res.data?.messageId === "string"
+        ? res.data.messageId
+        : undefined;
+
+  return { sent: true, mode: "mailflare", messageId };
 }
