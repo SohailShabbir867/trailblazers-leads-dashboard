@@ -178,6 +178,14 @@ export interface WorkspaceUser {
   status: UserAccountStatus;
   title: string;
   assignedMailboxes: string[];
+  allowedCampaigns?: string[];
+  allowedSections?: NavSectionId[];
+  hasPassword?: boolean;
+  inviteExpiresAt?: string;
+  inviteSentViaMailflare?: boolean;
+  lastInviteError?: string;
+  passwordHash?: string;
+  inviteTokenHash?: string;
   createdAt: string;
 }
 

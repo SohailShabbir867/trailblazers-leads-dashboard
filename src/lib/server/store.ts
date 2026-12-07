@@ -17,6 +17,7 @@ import type {
   TeamTaskListItem,
   WorkspaceUser,
 } from "@/types";
+import { toPublicUser } from "./auth";
 
 export interface DashboardTask {
   id: string;
@@ -319,11 +320,16 @@ export function resolveMeetingStatus(
   return meeting.status ?? "upcoming";
 }
 
-export function aggregateMeetings(db: LeadDeskDb, now = new Date()) {
+export function aggregateMeetings(
+  db: LeadDeskDb,
+  now = new Date(),
+  scopedThreads?: InboxThread[]
+) {
+  const sourceThreads = scopedThreads ?? db.threads;
   const todayKey = getLocalDateKey(now);
   const meetings: MeetingListItem[] = [];
 
-  for (const thread of db.threads) {
+  for (const thread of sourceThreads) {
     for (const m of thread.meetings) {
       const resolvedStatus = resolveMeetingStatus(m, now);
       const isBookedToday = toDateKey(m.bookedAt) === todayKey;
@@ -371,7 +377,7 @@ export function aggregateMeetings(db: LeadDeskDb, now = new Date()) {
     completed: meetings.filter((m) => m.resolvedStatus === "completed").length,
   };
 
-  const leads = db.threads.map((t) => ({
+  const leads = sourceThreads.map((t) => ({
     id: t.id,
     leadName: t.leadName,
     company: t.company,
@@ -392,7 +398,8 @@ export function resolveActiveUser(db: LeadDeskDb): WorkspaceUser {
 }
 
 export function aggregateUsers(db: LeadDeskDb) {
-  const activeUser = resolveActiveUser(db);
+  const activeUser = toPublicUser(resolveActiveUser(db));
+  const publicUsers = db.users.map(toPublicUser);
   const taskCountsByUser: Record<string, { open: number; done: number }> = {};
 
   for (const t of db.teamTasks) {
@@ -407,16 +414,16 @@ export function aggregateUsers(db: LeadDeskDb) {
   }
 
   const summary = {
-    total: db.users.length,
-    admins: db.users.filter((u) => u.role === "Admin").length,
-    managers: db.users.filter((u) => u.role === "Manager").length,
-    sdrs: db.users.filter((u) => u.role === "SDR").length,
-    active: db.users.filter((u) => u.status === "Active").length,
+    total: publicUsers.length,
+    admins: publicUsers.filter((u) => u.role === "Admin").length,
+    managers: publicUsers.filter((u) => u.role === "Manager").length,
+    sdrs: publicUsers.filter((u) => u.role === "SDR").length,
+    active: publicUsers.filter((u) => u.status === "Active").length,
     openTasks: db.teamTasks.filter((t) => t.status !== "complete").length,
   };
 
   return {
-    users: db.users,
+    users: publicUsers,
     activeUser,
     activeUserId: activeUser.id,
     taskCountsByUser,
@@ -425,8 +432,9 @@ export function aggregateUsers(db: LeadDeskDb) {
 }
 
 export function aggregateTasks(db: LeadDeskDb) {
-  const activeUser = resolveActiveUser(db);
-  const userMap = new Map(db.users.map((u) => [u.id, u]));
+  const activeUser = toPublicUser(resolveActiveUser(db));
+  const publicUsers = db.users.map(toPublicUser);
+  const userMap = new Map(publicUsers.map((u) => [u.id, u]));
 
   const priorityWeight: Record<TeamTask["priority"], number> = {
     urgent: 0,
@@ -436,8 +444,8 @@ export function aggregateTasks(db: LeadDeskDb) {
   };
 
   const tasks: TeamTaskListItem[] = db.teamTasks.map((task) => {
-    const assignee = userMap.get(task.assigneeId) ?? db.users[0];
-    const assigner = userMap.get(task.assignedById) ?? db.users[0];
+    const assignee = userMap.get(task.assigneeId) ?? publicUsers[0];
+    const assigner = userMap.get(task.assignedById) ?? publicUsers[0];
 
     return {
       ...task,
@@ -473,7 +481,7 @@ export function aggregateTasks(db: LeadDeskDb) {
 
   return {
     tasks,
-    users: db.users,
+    users: publicUsers,
     activeUser,
     summary,
   };

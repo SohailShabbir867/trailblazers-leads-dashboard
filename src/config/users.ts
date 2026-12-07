@@ -116,11 +116,47 @@ export const ROLE_DEFINITIONS: Record<UserRole, RoleDefinition> = {
   },
 };
 
+export const ASSIGNABLE_PAGE_OPTIONS: {
+  id: NavSectionId;
+  label: string;
+  group: "Core" | "Workspace" | "Admin";
+}[] = [
+  { id: "home", label: "Home", group: "Core" },
+  { id: "dashboard", label: "Dashboard", group: "Core" },
+  { id: "inbox", label: "Inbox", group: "Core" },
+  { id: "leads", label: "Leads", group: "Core" },
+  { id: "meetings", label: "Meetings", group: "Core" },
+  { id: "tasks", label: "Tasks", group: "Core" },
+  { id: "mailboxes", label: "Mailboxes", group: "Workspace" },
+  { id: "queue", label: "Queue", group: "Workspace" },
+  { id: "campaigns", label: "Campaigns", group: "Workspace" },
+  { id: "tags", label: "Tags", group: "Workspace" },
+  { id: "performance", label: "Performance", group: "Workspace" },
+  { id: "reports", label: "Reports", group: "Workspace" },
+  { id: "activity", label: "Activity", group: "Workspace" },
+  { id: "templates", label: "Templates", group: "Workspace" },
+  { id: "users", label: "Users", group: "Admin" },
+  { id: "settings", label: "Settings", group: "Admin" },
+];
+
 export function canRoleAccessSection(
   role: UserRole,
   section: NavSectionId
 ): boolean {
   return ROLE_DEFINITIONS[role].allowedSections.includes(section);
+}
+
+export function canUserAccessSection(
+  user: Pick<WorkspaceUser, "role" | "allowedSections">,
+  section: NavSectionId
+): boolean {
+  if (Array.isArray(user.allowedSections) && user.allowedSections.length > 0) {
+    if (user.role === "Admin" && (section === "users" || section === "settings")) {
+      return true;
+    }
+    return user.allowedSections.includes(section);
+  }
+  return canRoleAccessSection(user.role, section);
 }
 
 export const INITIAL_USERS: WorkspaceUser[] = [
