@@ -84,6 +84,7 @@ export async function sendEmailWithFallback(
 ): Promise<{
   sent: boolean;
   mode: "gmail_smtp" | "mailflare" | "failed";
+  reason?: "not_configured" | "smtp_error";
   messageId?: string;
   error?: string;
 }> {
@@ -131,6 +132,7 @@ export async function sendEmailWithFallback(
       return {
         sent: false,
         mode: "failed",
+        reason: "smtp_error",
         error:
           err instanceof Error
             ? err.message
@@ -141,7 +143,7 @@ export async function sendEmailWithFallback(
 
   const mfConfig = resolveMailflareConfig(db.mailflareIntegration);
   if (mfConfig.personalApiKey) {
-    return sendEmailViaMailflare(mfConfig, {
+    const mfResult = await sendEmailViaMailflare(mfConfig, {
       from: effectiveFrom,
       to: payload.to,
       subject: payload.subject,
@@ -149,11 +151,15 @@ export async function sendEmailWithFallback(
       html: payload.html,
       inReplyTo: payload.inReplyTo,
     });
+    return mfResult.sent
+      ? mfResult
+      : { ...mfResult, reason: "smtp_error" };
   }
 
   return {
     sent: false,
     mode: "failed",
+    reason: "not_configured",
     error: `No Google App Password configured for ${fromKey}. Add it under Mailboxes → App Password.`,
   };
 }

@@ -796,7 +796,7 @@ export function InboxPageView() {
           <span
             role="status"
             aria-live="polite"
-            className={`ml-auto inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-[10.5px] ${
+            className={`ml-auto inline-flex flex-wrap items-center gap-2 rounded-lg border px-2.5 py-1 font-mono text-[10.5px] ${
               deliveryToast.tone === "error"
                 ? "border-rose-400/45 bg-[#2a131a] text-rose-200"
                 : deliveryToast.tone === "success"
@@ -808,6 +808,15 @@ export function InboxPageView() {
               <AlertTriangle className="h-3 w-3 shrink-0" />
             )}
             <span>{deliveryToast.text}</span>
+            {deliveryToast.text.includes("App Password") && (
+              <button
+                type="button"
+                onClick={() => router.push("/mailboxes")}
+                className="cursor-pointer rounded border border-amber-300/45 bg-[#2a2112] px-2 py-0.5 font-sans text-[10px] font-semibold text-[#fde68a] hover:bg-amber-400 hover:text-[#050908]"
+              >
+                Add in Mailboxes →
+              </button>
+            )}
           </span>
         )}
       </div>

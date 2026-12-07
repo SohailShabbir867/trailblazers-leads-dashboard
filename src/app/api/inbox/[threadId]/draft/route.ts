@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireWorkspaceSession } from "@/lib/server/auth";
 import { sendEmailWithFallback } from "@/lib/server/smtp";
-import { mutateDb, readDb, resolveActiveUser } from "@/lib/server/store";
+import { mutateDb, readDb } from "@/lib/server/store";
 
 export async function POST(
   request: NextRequest,
@@ -18,6 +19,15 @@ export async function POST(
       return NextResponse.json(
         { error: "action is required" },
         { status: 400 }
+      );
+    }
+
+    const authDb = await readDb();
+    const session = await requireWorkspaceSession(authDb, request);
+    if (!session.ok) {
+      return NextResponse.json(
+        { error: session.error },
+        { status: session.status }
       );
     }
 
@@ -77,7 +87,7 @@ export async function POST(
         ? body.editedBody.trim()
         : previewTarget.aiDraft.body;
 
-    const activeUser = resolveActiveUser(snapshot);
+    const activeUser = session.user;
     const fromAddress =
       body.fromMailbox?.trim().toLowerCase() || previewTarget.mailbox;
 
@@ -132,9 +142,10 @@ export async function POST(
       return NextResponse.json({ error: "Thread not found" }, { status: 404 });
     }
 
+    const failureStatus = delivery.reason === "not_configured" ? 422 : 502;
     return NextResponse.json(
       { thread: result.thread, delivery },
-      { status: delivery.sent ? 200 : 502 }
+      { status: delivery.sent ? 200 : failureStatus }
     );
   } catch {
     return NextResponse.json(
