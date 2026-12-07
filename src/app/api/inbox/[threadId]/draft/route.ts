@@ -94,12 +94,24 @@ export async function POST(
       text: bodyToSend,
     });
 
+    const nowLabel = new Date().toLocaleTimeString("en-US", {
+      hour: "numeric",
+      minute: "2-digit",
+    });
+
     const result = await mutateDb((db) => {
       const target = db.threads.find((t) => t.id === threadId);
       if (!target) return { status: 404 as const };
-      target.aiDraft = null;
+      if (delivery.sent) {
+        target.aiDraft = null;
+        target.time = nowLabel;
+        if (target.stage === "New" || target.stage === "Review") {
+          target.stage = "Contacted";
+        }
+      } else if (target.aiDraft && bodyToSend) {
+        target.aiDraft.body = bodyToSend;
+      }
       target.unread = false;
-      target.time = "Just now";
       target.mailbox = fromAddress;
       target.messages.push({
         id: `m-${Date.now()}`,
@@ -107,9 +119,9 @@ export async function POST(
         senderEmail: fromAddress,
         direction: "outbound",
         mailbox: fromAddress,
-        time: "Just now",
+        time: delivery.sent ? nowLabel : `Failed · ${nowLabel}`,
         body: bodyToSend,
-        deliveryStatus: delivery.sent ? "sent" : "local_only",
+        deliveryStatus: delivery.sent ? "sent" : "failed",
         deliveryError: delivery.sent ? undefined : delivery.error,
       });
       return { status: 200 as const, thread: target };
@@ -119,7 +131,10 @@ export async function POST(
       return NextResponse.json({ error: "Thread not found" }, { status: 404 });
     }
 
-    return NextResponse.json({ thread: result.thread, delivery });
+    return NextResponse.json(
+      { thread: result.thread, delivery },
+      { status: delivery.sent ? 200 : 502 }
+    );
   } catch {
     return NextResponse.json(
       { error: "Invalid request payload" },
