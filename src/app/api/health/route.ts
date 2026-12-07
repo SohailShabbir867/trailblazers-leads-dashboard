@@ -12,6 +12,9 @@ export async function GET() {
   const mfCheck = mailflareConfig.adminApiKey
     ? await listMailflareDomains(mailflareConfig)
     : { ok: false, status: 401 };
+  const gmailSmtpCount = Object.values(db.mailboxSmtp ?? {}).filter(
+    (c) => Boolean(c?.gmailAddress && c?.appPassword)
+  ).length;
 
   return NextResponse.json({
     status: dbHealth.ok ? "operational" : "degraded",
@@ -22,6 +25,8 @@ export async function GET() {
       connected: mfCheck.ok,
       hasPersonalSendKey: Boolean(mailflareConfig.personalApiKey),
       hasWebhookSecret: Boolean(mailflareConfig.webhookSecret),
+      gmailSmtpCount,
+      hasGmailSmtp: gmailSmtpCount > 0,
     },
     nodes: [
       { name: "VPS Docker Runtime", status: "Online" },

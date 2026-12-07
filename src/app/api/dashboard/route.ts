@@ -168,6 +168,9 @@ export async function GET(request: NextRequest) {
   }));
 
   const activeMailboxes = mfMailboxes.filter((m) => !m.disabled).length;
+  const gmailSmtpCount = Object.values(db.mailboxSmtp ?? {}).filter(
+    (c) => Boolean(c?.gmailAddress && c?.appPassword)
+  ).length;
 
   return NextResponse.json({
     campaign: selectedCampaign,
@@ -193,7 +196,8 @@ export async function GET(request: NextRequest) {
     mailboxSummary: {
       activeCount: activeMailboxes,
       totalCount: mfMailboxes.length,
-      hasSendKey: Boolean(config.personalApiKey),
+      hasSendKey: Boolean(config.personalApiKey || gmailSmtpCount > 0),
+      gmailSmtpCount,
     },
     updatedAt: db.updatedAt,
   });

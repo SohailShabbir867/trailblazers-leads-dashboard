@@ -9,6 +9,11 @@ import {
   setupMailflareDns,
   toPublicMailflareConfig,
 } from "@/lib/server/mailflare";
+import {
+  normalizeAppPassword,
+  toPublicMailboxSmtpMap,
+  verifyGmailSmtp,
+} from "@/lib/server/smtp";
 import { mutateDb, readDb, resolveActiveUser } from "@/lib/server/store";
 
 export async function GET(request: NextRequest) {
@@ -41,6 +46,7 @@ export async function GET(request: NextRequest) {
     domains,
     dns,
     mailboxes,
+    mailboxSmtp: toPublicMailboxSmtpMap(db.mailboxSmtp),
     domainCampaignRules: db.domainCampaignRules,
     availableCampaigns,
     integration: toPublicMailflareConfig(config, request.nextUrl.origin),
@@ -71,6 +77,8 @@ export async function POST(request: NextRequest) {
       enableSending?: boolean;
       replaceMxRecords?: boolean;
       record?: "mx" | "spf" | "dkim" | "dmarc";
+      gmailAddress?: string;
+      appPassword?: string;
     };
 
     if (body.action === "connect_domain") {
@@ -127,6 +135,31 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const gmailAddress = body.gmailAddress?.trim().toLowerCase();
+    const appPassword = body.appPassword?.trim()
+      ? normalizeAppPassword(body.appPassword)
+      : "";
+
+    if ((gmailAddress && !appPassword) || (!gmailAddress && appPassword)) {
+      return NextResponse.json(
+        {
+          error:
+            "Provide both Gmail address and 16-character App Password, or leave both blank.",
+        },
+        { status: 400 }
+      );
+    }
+
+    if (gmailAddress && appPassword) {
+      const check = await verifyGmailSmtp(gmailAddress, appPassword);
+      if (!check.ok) {
+        return NextResponse.json(
+          { error: `Gmail App Password check failed: ${check.error}` },
+          { status: 400 }
+        );
+      }
+    }
+
     const res = await createMailflareMailbox(config, {
       domainId: body.domainId,
       localPart,
@@ -139,6 +172,31 @@ export async function POST(request: NextRequest) {
         { error: res.error ?? "Unable to create mailbox in Mailflare" },
         { status: res.status || 400 }
       );
+    }
+
+    if (gmailAddress && appPassword) {
+      const created = res.data?.mailbox as { address?: string } | undefined;
+      let resolvedAddress = created?.address?.trim().toLowerCase();
+      if (!resolvedAddress) {
+        const domList = await listMailflareDomains(config);
+        const dom = domList.data?.domains.find((d) => d.id === body.domainId);
+        if (dom?.hostname) {
+          resolvedAddress = `${localPart}@${dom.hostname.toLowerCase()}`;
+        }
+      }
+      if (resolvedAddress) {
+        await mutateDb((draft) => {
+          if (!draft.mailboxSmtp) draft.mailboxSmtp = {};
+          draft.mailboxSmtp[resolvedAddress] = {
+            gmailAddress,
+            appPassword,
+            ...(body.displayName?.trim()
+              ? { senderName: body.displayName.trim() }
+              : {}),
+            updatedAt: new Date().toISOString(),
+          };
+        });
+      }
     }
 
     return NextResponse.json(res.data ?? { ok: true }, { status: 201 });

@@ -257,7 +257,12 @@ export function InboxPageView() {
       if (data.thread) replaceThread(data.thread);
 
       if (res.ok && data.delivery?.sent) {
-        showDeliveryToast("Sent via Mailflare", "success");
+        showDeliveryToast(
+          data.delivery.mode === "gmail_smtp"
+            ? "Sent via Gmail SMTP"
+            : "Sent via Mailflare",
+          "success"
+        );
         return true;
       }
 
@@ -297,7 +302,12 @@ export function InboxPageView() {
       if (data.thread) replaceThread(data.thread);
 
       if (res.ok && data.delivery?.sent) {
-        showDeliveryToast("Retry succeeded via Mailflare", "success");
+        showDeliveryToast(
+          data.delivery.mode === "gmail_smtp"
+            ? "Retry sent via Gmail SMTP"
+            : "Retry succeeded via Mailflare",
+          "success"
+        );
         return true;
       }
 
@@ -339,7 +349,12 @@ export function InboxPageView() {
       if (data.thread) replaceThread(data.thread);
 
       if (res.ok && data.delivery?.sent) {
-        showDeliveryToast("Draft sent via Mailflare", "success");
+        showDeliveryToast(
+          data.delivery.mode === "gmail_smtp"
+            ? "Draft sent via Gmail SMTP"
+            : "Draft sent via Mailflare",
+          "success"
+        );
         return true;
       }
 

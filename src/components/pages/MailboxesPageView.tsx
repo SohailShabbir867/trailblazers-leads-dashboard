@@ -25,6 +25,7 @@ import {
   ExternalLink,
 } from "lucide-react";
 import type {
+  MailboxSmtpPublic,
   MailflareDnsStatus,
   MailflareDomain,
   MailflareIntegrationPublic,
@@ -48,6 +49,9 @@ export function MailboxesPageView() {
   const [domains, setDomains] = useState<MailflareDomain[]>([]);
   const [dnsMap, setDnsMap] = useState<Record<string, MailflareDnsStatus>>({});
   const [mailboxes, setMailboxes] = useState<MailflareMailbox[]>([]);
+  const [mailboxSmtp, setMailboxSmtp] = useState<
+    Record<string, MailboxSmtpPublic>
+  >({});
   const [rules, setRules] = useState<Record<string, string[]>>({});
   const [availableCampaigns, setAvailableCampaigns] = useState<string[]>([]);
   const [integration, setIntegration] =
@@ -69,8 +73,18 @@ export function MailboxesPageView() {
   const [selectedDomainId, setSelectedDomainId] = useState("");
   const [localPart, setLocalPart] = useState("");
   const [displayName, setDisplayName] = useState("");
+  const [createGmailAddress, setCreateGmailAddress] = useState("");
+  const [createAppPassword, setCreateAppPassword] = useState("");
   const [createError, setCreateError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  // Per-mailbox Google App Password modal
+  const [smtpModalMailbox, setSmtpModalMailbox] =
+    useState<MailflareMailbox | null>(null);
+  const [smtpGmail, setSmtpGmail] = useState("");
+  const [smtpPassword, setSmtpPassword] = useState("");
+  const [smtpSenderName, setSmtpSenderName] = useState("");
+  const [smtpError, setSmtpError] = useState<string | null>(null);
 
   // Connect Domain modal
   const [connectDomainOpen, setConnectDomainOpen] = useState(false);
@@ -97,6 +111,7 @@ export function MailboxesPageView() {
     domains?: MailflareDomain[];
     dns?: Record<string, MailflareDnsStatus>;
     mailboxes?: MailflareMailbox[];
+    mailboxSmtp?: Record<string, MailboxSmtpPublic>;
     domainCampaignRules?: Record<string, string[]>;
     availableCampaigns?: string[];
     integration?: MailflareIntegrationPublic;
@@ -108,6 +123,7 @@ export function MailboxesPageView() {
     }
     if (data.dns) setDnsMap(data.dns);
     if (Array.isArray(data.mailboxes)) setMailboxes(data.mailboxes);
+    if (data.mailboxSmtp) setMailboxSmtp(data.mailboxSmtp);
     if (data.domainCampaignRules) setRules(data.domainCampaignRules);
     if (Array.isArray(data.availableCampaigns)) {
       setAvailableCampaigns(data.availableCampaigns);
@@ -160,6 +176,7 @@ export function MailboxesPageView() {
         setCreateEmailOpen(false);
         setConnectDomainOpen(false);
         setKeysModalOpen(false);
+        setSmtpModalMailbox(null);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -189,6 +206,12 @@ export function MailboxesPageView() {
           localPart: cleanedLocal,
           displayName: displayName.trim(),
           type: "personal",
+          ...(createGmailAddress.trim() && createAppPassword.trim()
+            ? {
+                gmailAddress: createGmailAddress.trim(),
+                appPassword: createAppPassword.trim(),
+              }
+            : {}),
         }),
       });
       const data = await res.json();
@@ -199,8 +222,10 @@ export function MailboxesPageView() {
       setCreateEmailOpen(false);
       setLocalPart("");
       setDisplayName("");
+      setCreateGmailAddress("");
+      setCreateAppPassword("");
       await refreshData();
-      showToast("Custom email created in Mailflare");
+      showToast("Custom email created & linked");
     } catch {
       setCreateError("Network error while creating mailbox");
     } finally {
@@ -446,6 +471,77 @@ export function MailboxesPageView() {
     [mailboxes]
   );
 
+  const configuredSmtpCount = useMemo(
+    () =>
+      mailboxes.filter(
+        (m) => mailboxSmtp[m.address.toLowerCase()]?.configured
+      ).length,
+    [mailboxes, mailboxSmtp]
+  );
+
+  const openSmtpModalForMailbox = (mb: MailflareMailbox) => {
+    const existing = mailboxSmtp[mb.address.toLowerCase()];
+    setSmtpModalMailbox(mb);
+    setSmtpGmail(existing?.gmailAddress ?? "");
+    setSmtpSenderName(existing?.senderName ?? mb.displayName ?? "");
+    setSmtpPassword("");
+    setSmtpError(null);
+  };
+
+  const handleSaveMailboxSmtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!smtpModalMailbox) return;
+    setSmtpError(null);
+    setSubmitting(true);
+    try {
+      const res = await fetch("/api/mailboxes/smtp", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          address: smtpModalMailbox.address,
+          gmailAddress: smtpGmail.trim(),
+          appPassword: smtpPassword.trim(),
+          senderName: smtpSenderName.trim(),
+          verify: true,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setSmtpError(data.error ?? "Unable to verify Gmail App Password");
+        return;
+      }
+      if (data.mailboxSmtp) setMailboxSmtp(data.mailboxSmtp);
+      setSmtpModalMailbox(null);
+      setSmtpPassword("");
+      showToast(`Gmail SMTP verified for ${smtpModalMailbox.address}`);
+    } catch {
+      setSmtpError("Network error while verifying Gmail SMTP");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleRemoveMailboxSmtp = async () => {
+    if (!smtpModalMailbox) return;
+    setSubmitting(true);
+    try {
+      const res = await fetch(
+        `/api/mailboxes/smtp?address=${encodeURIComponent(smtpModalMailbox.address)}`,
+        { method: "DELETE" }
+      );
+      const data = await res.json();
+      if (res.ok && data.mailboxSmtp) {
+        setMailboxSmtp(data.mailboxSmtp);
+      }
+      setSmtpModalMailbox(null);
+      showToast(`Removed App Password from ${smtpModalMailbox.address}`);
+    } catch {
+      setSmtpError("Unable to remove SMTP credentials");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const selectedDomainObj = domains.find((d) => d.id === selectedDomainId);
 
   return (
@@ -586,30 +682,30 @@ export function MailboxesPageView() {
             <div className="flex items-center gap-2.5">
               <KeyRound
                 aria-hidden="true"
-                className={`h-4 w-4 shrink-0 ${integration.hasPersonalKey ? "text-[#bcff01]" : "text-[#fbbf24]"}`}
+                className={`h-4 w-4 shrink-0 ${configuredSmtpCount > 0 || integration.hasPersonalKey ? "text-[#bcff01]" : "text-[#fbbf24]"}`}
               />
               <div>
                 <p className="text-xs font-semibold text-white">
-                  2. Outbound Send Key
+                  2. Outbound Gmail App Password
                 </p>
                 <p className="text-[11px] text-[#a7b8b1]">
-                  {integration.hasPersonalKey
-                    ? "Live Inbox email dispatch enabled"
-                    : "Add Personal send key to dispatch from Inbox"}
+                  {configuredSmtpCount > 0
+                    ? `${configuredSmtpCount} / ${mailboxes.length} mailboxes linked via smtp.gmail.com`
+                    : "Click App Password on any mailbox below to send via Gmail"}
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => setKeysModalOpen(true)}
-              className={`shrink-0 cursor-pointer rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors duration-150 ${
-                integration.hasPersonalKey
-                  ? "border-[#bcff01]/30 bg-[#18291d] text-[#c1ed38] hover:bg-[#233b2a]"
-                  : "border-amber-400/45 bg-[#2a2112] text-[#fde68a] hover:bg-amber-400 hover:text-[#050908]"
-              } ${FOCUS_RING}`}
+            <span
+              className={`shrink-0 rounded-lg border px-2.5 py-1 font-mono text-[10.5px] font-semibold ${
+                configuredSmtpCount > 0 || integration.hasPersonalKey
+                  ? "border-[#bcff01]/30 bg-[#18291d] text-[#c1ed38]"
+                  : "border-amber-400/45 bg-[#2a2112] text-[#fde68a]"
+              }`}
             >
-              {integration.hasPersonalKey ? "Update" : "Add Key"}
-            </button>
+              {configuredSmtpCount > 0
+                ? `${configuredSmtpCount} Ready`
+                : "Needs Setup"}
+            </span>
           </div>
 
           <div className="flex items-center justify-between gap-2.5 rounded-xl border border-white/[0.06] bg-[#121b19] px-3.5 py-2.5">
@@ -718,15 +814,21 @@ export function MailboxesPageView() {
             </span>
             <p
               className={`mt-1.5 font-mono text-xl font-bold ${
-                integration?.hasPersonalKey ? "text-[#bcff01]" : "text-[#fbbf24]"
+                configuredSmtpCount > 0 || integration?.hasPersonalKey
+                  ? "text-[#bcff01]"
+                  : "text-[#fbbf24]"
               }`}
             >
-              {integration?.hasPersonalKey ? "Ready to Send" : "Needs Send Key"}
+              {configuredSmtpCount > 0
+                ? "Gmail SMTP Ready"
+                : integration?.hasPersonalKey
+                  ? "Mailflare Ready"
+                  : "Add App Password"}
             </p>
             <p className="mt-1 text-[11.5px] text-[#a7b8b1]">
-              {integration?.hasWebhookSecret
-                ? "Webhook signature verified"
-                : "Webhook secret optional"}
+              {configuredSmtpCount > 0
+                ? `${configuredSmtpCount} mailbox${configuredSmtpCount === 1 ? "" : "es"} verified`
+                : "Receiving active · Send pending"}
             </p>
           </div>
           <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/[0.08] bg-[#161e1d] text-[#9bd9b2]">
@@ -1012,6 +1114,7 @@ export function MailboxesPageView() {
             ) : (
               filteredMailboxes.map((mb) => {
                 const domainCampaigns = rules[mb.hostname] ?? [];
+                const smtpInfo = mailboxSmtp[mb.address.toLowerCase()];
                 const isCopied = copiedAddress === mb.address;
                 const isRoomBridge = mb.hostname
                   .toLowerCase()
@@ -1107,12 +1210,44 @@ export function MailboxesPageView() {
                                 <span>All campaigns</span>
                               </>
                             )}
+                            <span
+                              aria-hidden="true"
+                              className="text-[#54645e]"
+                            >
+                              ·
+                            </span>
+                            <span
+                              className={`rounded-md border px-2 py-0.5 font-mono text-[10px] font-medium ${
+                                smtpInfo?.configured
+                                  ? "border-[#bcff01]/30 bg-[#142319] text-[#c1ed38]"
+                                  : "border-amber-400/35 bg-[#2a2112] text-[#fde68a]"
+                              }`}
+                            >
+                              {smtpInfo?.configured
+                                ? `Gmail: ${smtpInfo.gmailAddress}`
+                                : "No App Password"}
+                            </span>
                           </div>
                         </div>
                       </div>
                     </div>
 
                     <div className="flex shrink-0 flex-wrap items-center gap-2 pl-11 sm:pl-0">
+                      <button
+                        type="button"
+                        onClick={() => openSmtpModalForMailbox(mb)}
+                        className={`inline-flex cursor-pointer items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11.5px] font-medium transition-colors duration-150 ${
+                          smtpInfo?.configured
+                            ? "border-white/[0.1] bg-[#16201e] text-[#c8d6d0] hover:border-[#bcff01]/45 hover:text-[#bcff01]"
+                            : "border-amber-400/45 bg-[#2a2112] text-[#fde68a] hover:bg-amber-400 hover:text-[#050908]"
+                        } ${FOCUS_RING}`}
+                      >
+                        <KeyRound className="h-3 w-3" aria-hidden="true" />
+                        <span>
+                          {smtpInfo?.configured ? "SMTP" : "App Password"}
+                        </span>
+                      </button>
+
                       <button
                         type="button"
                         onClick={() =>
@@ -1249,6 +1384,35 @@ export function MailboxesPageView() {
                 />
               </div>
 
+              <div className="rounded-xl border border-white/[0.08] bg-[#0a100f] p-3">
+                <span className="mb-1.5 block text-[11px] font-semibold text-[#9bd9b2]">
+                  Google App Password SMTP (Per-Mailbox Sender)
+                </span>
+                <div className="flex flex-col gap-2">
+                  <input
+                    id="create-gmail-address"
+                    name="createGmailAddress"
+                    type="email"
+                    value={createGmailAddress}
+                    onChange={(e) => setCreateGmailAddress(e.target.value)}
+                    placeholder="Gmail account (e.g. sohailshabbir0347@gmail.com)"
+                    className={`w-full rounded-lg border border-white/[0.09] bg-[#060a09] px-2.5 py-1.5 font-mono text-[11.5px] text-[#eef2f0] placeholder:text-[#7c8c86] focus:border-[#bcff01]/55 focus:outline-none ${FOCUS_RING}`}
+                  />
+                  <input
+                    id="create-app-password"
+                    name="createAppPassword"
+                    type="password"
+                    value={createAppPassword}
+                    onChange={(e) => setCreateAppPassword(e.target.value)}
+                    placeholder="16-char Google App Password (verified on save)"
+                    className={`w-full rounded-lg border border-white/[0.09] bg-[#060a09] px-2.5 py-1.5 font-mono text-[11.5px] text-[#eef2f0] placeholder:text-[#7c8c86] focus:border-[#bcff01]/55 focus:outline-none ${FOCUS_RING}`}
+                  />
+                </div>
+                <p className="mt-1.5 text-[10.5px] text-[#8fa199]">
+                  Add this custom email in that Gmail&apos;s Settings → Accounts → Send mail as first.
+                </p>
+              </div>
+
               {createError && (
                 <p className="rounded-lg border border-rose-400/35 bg-[#2a131a] px-3 py-1.5 text-[11px] text-rose-200">
                   {createError}
@@ -1345,6 +1509,154 @@ export function MailboxesPageView() {
               >
                 {submitting ? "Connecting..." : "Connect Domain"}
               </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Per-Mailbox Google App Password Modal */}
+      {smtpModalMailbox && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Configure Google App Password SMTP"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+        >
+          <form
+            onSubmit={handleSaveMailboxSmtp}
+            className="w-full max-w-md rounded-2xl border border-[#9bd9b2]/25 bg-[#111918] p-5 shadow-2xl"
+          >
+            <div className="mb-3 flex items-center justify-between">
+              <div>
+                <h2 className="text-sm font-semibold text-white">
+                  Google App Password SMTP
+                </h2>
+                <p className="font-mono text-[11px] text-[#bcff01]">
+                  {smtpModalMailbox.address}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSmtpModalMailbox(null)}
+                aria-label="Close modal"
+                className={`flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[#a7b8b1] hover:bg-white/[0.08] hover:text-white ${FOCUS_RING}`}
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <p className="mb-3 text-[11.5px] leading-relaxed text-[#a7b8b1]">
+              Emails sent from{" "}
+              <strong className="text-white">{smtpModalMailbox.address}</strong>{" "}
+              will authenticate through{" "}
+              <code className="text-[#7dd3fc]">smtp.gmail.com:587</code> using
+              this Google account&apos;s App Password. Mailflare keeps receiving
+              replies automatically.
+            </p>
+
+            <div className="flex flex-col gap-3 text-xs">
+              <div>
+                <label
+                  htmlFor="smtp-gmail-input"
+                  className="mb-1 block text-[11px] font-medium text-[#b2c2bb]"
+                >
+                  Gmail Account Username
+                </label>
+                <input
+                  id="smtp-gmail-input"
+                  type="email"
+                  required
+                  value={smtpGmail}
+                  onChange={(e) => setSmtpGmail(e.target.value)}
+                  placeholder="e.g. sohailshabbir0347@gmail.com"
+                  className={`w-full rounded-xl border border-white/[0.1] bg-[#090e0d] px-3 py-2 font-mono text-[#eef2f0] placeholder:text-[#7c8c86] focus:border-[#bcff01]/55 focus:outline-none ${FOCUS_RING}`}
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="smtp-app-password"
+                  className="mb-1 flex items-center justify-between text-[11px] font-medium text-[#b2c2bb]"
+                >
+                  <span>16-Character Google App Password</span>
+                  {mailboxSmtp[smtpModalMailbox.address.toLowerCase()]
+                    ?.configured && (
+                    <span className="text-[#bcff01]">Saved</span>
+                  )}
+                </label>
+                <input
+                  id="smtp-app-password"
+                  type="password"
+                  required={
+                    !mailboxSmtp[smtpModalMailbox.address.toLowerCase()]
+                      ?.configured
+                  }
+                  value={smtpPassword}
+                  onChange={(e) => setSmtpPassword(e.target.value)}
+                  placeholder={
+                    mailboxSmtp[smtpModalMailbox.address.toLowerCase()]
+                      ?.configured
+                      ? "Leave blank to keep saved password"
+                      : "xxxx xxxx xxxx xxxx"
+                  }
+                  className={`w-full rounded-xl border border-white/[0.1] bg-[#090e0d] px-3 py-2 font-mono text-[#eef2f0] placeholder:text-[#7c8c86] focus:border-[#bcff01]/55 focus:outline-none ${FOCUS_RING}`}
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="smtp-sender-name"
+                  className="mb-1 block text-[11px] font-medium text-[#b2c2bb]"
+                >
+                  From Display Name (optional)
+                </label>
+                <input
+                  id="smtp-sender-name"
+                  type="text"
+                  value={smtpSenderName}
+                  onChange={(e) => setSmtpSenderName(e.target.value)}
+                  placeholder="e.g. Sohail Shabbir"
+                  className={`w-full rounded-xl border border-white/[0.1] bg-[#090e0d] px-3 py-2 text-[#eef2f0] placeholder:text-[#7c8c86] focus:border-[#bcff01]/55 focus:outline-none ${FOCUS_RING}`}
+                />
+              </div>
+
+              {smtpError && (
+                <p className="rounded-lg border border-rose-400/35 bg-[#2a131a] px-3 py-2 text-[11px] text-rose-200">
+                  {smtpError}
+                </p>
+              )}
+            </div>
+
+            <div className="mt-4 flex items-center justify-between gap-2">
+              {mailboxSmtp[smtpModalMailbox.address.toLowerCase()]
+                ?.configured ? (
+                <button
+                  type="button"
+                  onClick={handleRemoveMailboxSmtp}
+                  disabled={submitting}
+                  className={`cursor-pointer rounded-lg border border-rose-400/30 bg-[#2a131a] px-3 py-1.5 text-xs text-rose-300 hover:bg-rose-500/20 ${FOCUS_RING}`}
+                >
+                  Disconnect
+                </button>
+              ) : (
+                <span />
+              )}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSmtpModalMailbox(null)}
+                  className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs text-[#a7b8b1] hover:text-white ${FOCUS_RING}`}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className={`cursor-pointer rounded-xl bg-[#d6feb8] px-4 py-2 text-xs font-semibold text-[#050908] hover:bg-[#bcff01] disabled:cursor-not-allowed disabled:opacity-60 ${FOCUS_RING}`}
+                >
+                  {submitting ? "Verifying..." : "Verify & Save"}
+                </button>
+              </div>
             </div>
           </form>
         </div>

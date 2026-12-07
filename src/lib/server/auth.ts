@@ -3,11 +3,8 @@ import { cookies } from "next/headers";
 import type { NextRequest, NextResponse } from "next/server";
 import type { InboxThread, NavSectionId, UserRole, WorkspaceUser } from "@/types";
 import { canUserAccessSection } from "@/config/users";
-import {
-  listMailflareMailboxes,
-  resolveMailflareConfig,
-  sendEmailViaMailflare,
-} from "./mailflare";
+import { listMailflareMailboxes, resolveMailflareConfig } from "./mailflare";
+import { sendEmailWithFallback } from "./smtp";
 import type { LeadDeskDb } from "./store";
 
 export const SESSION_COOKIE_NAME = "leaddesk_session";
@@ -321,12 +318,13 @@ export async function sendUserInviteEmail(
     </div>
   `;
 
-  const result = await sendEmailViaMailflare(config, {
+  const result = await sendEmailWithFallback(db, {
     from: fromMailbox,
     to: params.user.email,
     subject,
     text,
     html,
+    allowAnyConfiguredMailbox: true,
   });
 
   return {

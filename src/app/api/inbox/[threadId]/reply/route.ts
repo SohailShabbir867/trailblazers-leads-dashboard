@@ -1,8 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import {
-  resolveMailflareConfig,
-  sendEmailViaMailflare,
-} from "@/lib/server/mailflare";
+import { sendEmailWithFallback } from "@/lib/server/smtp";
 import { mutateDb, readDb, resolveActiveUser } from "@/lib/server/store";
 
 export async function POST(
@@ -53,14 +50,18 @@ export async function POST(
       body.fromMailbox?.trim().toLowerCase() ||
       existingFailedMsg?.mailbox ||
       previewTarget.mailbox;
-    const config = resolveMailflareConfig(snapshot.mailflareIntegration);
 
-    const delivery = await sendEmailViaMailflare(config, {
-      from: fromAddress,
-      to: previewTarget.email,
-      subject: previewTarget.subject.startsWith("Re:")
+    const subject =
+      previewTarget.messages.length === 0 ||
+      previewTarget.subject.startsWith("Re:")
         ? previewTarget.subject
-        : `Re: ${previewTarget.subject}`,
+        : `Re: ${previewTarget.subject}`;
+
+    const delivery = await sendEmailWithFallback(snapshot, {
+      from: fromAddress,
+      fromName: activeUser.name,
+      to: previewTarget.email,
+      subject,
       text,
     });
 

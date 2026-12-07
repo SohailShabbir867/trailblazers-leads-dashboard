@@ -41,6 +41,13 @@ export interface MailflareIntegrationSecrets {
   webhookSecret?: string;
 }
 
+export interface MailboxSmtpCredential {
+  gmailAddress: string;
+  appPassword: string;
+  senderName?: string;
+  updatedAt: string;
+}
+
 export interface LeadDeskDb {
   threads: InboxThread[];
   tasks: DashboardTask[];
@@ -52,6 +59,7 @@ export interface LeadDeskDb {
   domainCampaignRules: Record<string, string[]>;
   customCampaignTypes: string[];
   mailflareIntegration: MailflareIntegrationSecrets;
+  mailboxSmtp: Record<string, MailboxSmtpCredential>;
   updatedAt: string;
 }
 
@@ -139,6 +147,7 @@ function createInitialDb(): LeadDeskDb {
     domainCampaignRules: structuredClone(DEFAULT_DOMAIN_CAMPAIGN_RULES),
     customCampaignTypes: [],
     mailflareIntegration: {},
+    mailboxSmtp: {},
     updatedAt: new Date().toISOString(),
   };
 }
@@ -184,6 +193,10 @@ function normalizeDb(parsed: Partial<LeadDeskDb>): LeadDeskDb {
       parsed.mailflareIntegration &&
       typeof parsed.mailflareIntegration === "object"
         ? parsed.mailflareIntegration
+        : {},
+    mailboxSmtp:
+      parsed.mailboxSmtp && typeof parsed.mailboxSmtp === "object"
+        ? parsed.mailboxSmtp
         : {},
     updatedAt: parsed.updatedAt ?? new Date().toISOString(),
   };

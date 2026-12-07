@@ -128,6 +128,14 @@ export interface MailflareIntegrationPublic {
   inboundWebhookUrl: string;
 }
 
+export interface MailboxSmtpPublic {
+  address: string;
+  configured: boolean;
+  gmailAddress?: string;
+  senderName?: string;
+  updatedAt?: string;
+}
+
 export interface InboxNote {
   id: string;
   text: string;
