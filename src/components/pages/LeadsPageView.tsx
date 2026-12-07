@@ -23,6 +23,7 @@ import {
   DEFAULT_LEAD_CATEGORIES,
 } from "@/config/inbox";
 import type { InboxThread } from "@/types";
+import { SectionSkeleton } from "@/components/ui/LoadingState";
 
 function parseCsvText(raw: string): Array<{
   leadName?: string;
@@ -342,7 +343,7 @@ export function LeadsPageView() {
   );
 
   return (
-    <div className="mx-auto w-full max-w-[1380px] px-4 pb-10 sm:px-6">
+    <div className="mx-auto w-full max-w-[1560px] pl-16 pr-4 pb-10 sm:pl-20 sm:pr-7">
       {/* Header */}
       <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
@@ -536,8 +537,8 @@ export function LeadsPageView() {
       {/* Leads Table */}
       <div className="mt-3.5 overflow-x-auto rounded-2xl border border-white/[0.07] bg-[#111717]/92">
         {loading ? (
-          <div className="p-8 text-center text-xs text-[#7c8c86]">
-            Loading leads...
+          <div className="p-4">
+            <SectionSkeleton cards={3} rows={6} />
           </div>
         ) : filteredLeads.length === 0 ? (
           <div className="flex flex-col items-center px-6 py-12 text-center">

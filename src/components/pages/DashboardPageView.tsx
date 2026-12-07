@@ -139,7 +139,7 @@ export function DashboardPageView() {
   };
 
   return (
-    <div className="mx-auto w-full max-w-[1380px] px-4 pb-8 sm:px-6">
+    <div className="mx-auto w-full max-w-[1560px] pl-16 pr-4 pb-8 sm:pl-20 sm:pr-7">
       {/* Header & Campaign Filter */}
       <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>

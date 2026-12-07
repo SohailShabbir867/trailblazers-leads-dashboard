@@ -593,7 +593,7 @@ export function TasksPageView() {
   };
 
   return (
-    <div className="mx-auto w-full max-w-[1380px] px-4 pb-10 sm:px-6">
+    <div className="mx-auto w-full max-w-[1560px] pl-16 pr-4 pb-10 sm:pl-20 sm:pr-7">
       {/* Header */}
       <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
