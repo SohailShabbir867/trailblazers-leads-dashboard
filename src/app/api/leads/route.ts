@@ -4,6 +4,10 @@ import {
   DEFAULT_LEAD_CATEGORIES,
 } from "@/config/inbox";
 import {
+  filterThreadsForUser,
+  getAuthenticatedUser,
+} from "@/lib/server/auth";
+import {
   listMailflareMailboxes,
   resolveMailflareConfig,
 } from "@/lib/server/mailflare";
@@ -64,9 +68,15 @@ function pickMailboxForCampaign(
   );
 }
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   await connection();
   const db = await readDb();
+  const { user, needsBootstrap } = await getAuthenticatedUser(db, request);
+  if (!needsBootstrap && !user) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  const scopedLeads = filterThreadsForUser(db.threads, user);
   const config = resolveMailflareConfig(db.mailflareIntegration);
   const mfMailboxes = config.adminApiKey
     ? (await listMailflareMailboxes(config)).mailboxes
@@ -77,7 +87,7 @@ export async function GET() {
       ...mfMailboxes.filter((m) => !m.disabled).map((m) => m.address),
       "contact@devsohail.tech",
       "support@roombridge.site",
-      ...db.threads.map((t) => t.mailbox),
+      ...scopedLeads.map((t) => t.mailbox),
     ])
   );
 
@@ -86,37 +96,37 @@ export async function GET() {
       ...DEFAULT_CAMPAIGN_TYPES,
       ...(db.customCampaignTypes ?? []),
       ...Object.values(db.domainCampaignRules ?? {}).flat(),
-      ...db.threads.map((t) => t.campaign),
+      ...scopedLeads.map((t) => t.campaign),
     ])
   );
 
   const availableCategories = Array.from(
     new Set([
       ...DEFAULT_LEAD_CATEGORIES,
-      ...db.threads
+      ...scopedLeads
         .map((t) => t.category?.trim())
         .filter((c): c is string => Boolean(c)),
     ])
   );
 
   return NextResponse.json({
-    leads: db.threads,
+    leads: scopedLeads,
     mailboxes,
     domainCampaignRules: db.domainCampaignRules,
     availableCampaigns,
     availableCategories,
     summary: {
-      total: db.threads.length,
+      total: scopedLeads.length,
       byCampaign: Object.fromEntries(
         availableCampaigns.map((c) => [
           c,
-          db.threads.filter((t) => t.campaign === c).length,
+          scopedLeads.filter((t) => t.campaign === c).length,
         ])
       ),
       byCategory: Object.fromEntries(
         availableCategories.map((cat) => [
           cat,
-          db.threads.filter(
+          scopedLeads.filter(
             (t) => (t.category?.trim() || "Uncategorized") === cat
           ).length,
         ])

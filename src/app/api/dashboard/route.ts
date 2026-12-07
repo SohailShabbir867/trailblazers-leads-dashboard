@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { DEFAULT_CAMPAIGN_TYPES } from "@/config/inbox";
 import {
+  filterThreadsForUser,
+  getAuthenticatedUser,
+} from "@/lib/server/auth";
+import {
   listMailflareMailboxes,
   resolveMailflareConfig,
 } from "@/lib/server/mailflare";
@@ -11,6 +15,12 @@ export async function GET(request: NextRequest) {
     request.nextUrl.searchParams.get("campaign") ?? "All campaigns";
 
   const db = await readDb();
+  const { user, needsBootstrap } = await getAuthenticatedUser(db, request);
+  if (!needsBootstrap && !user) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  const userThreads = filterThreadsForUser(db.threads, user);
   const config = resolveMailflareConfig(db.mailflareIntegration);
   const mfMailboxes = config.adminApiKey
     ? (await listMailflareMailboxes(config)).mailboxes
@@ -21,7 +31,7 @@ export async function GET(request: NextRequest) {
       ...DEFAULT_CAMPAIGN_TYPES,
       ...(db.customCampaignTypes ?? []),
       ...Object.values(db.domainCampaignRules ?? {}).flat(),
-      ...db.threads.map((t) => t.campaign),
+      ...userThreads.map((t) => t.campaign),
     ])
   );
 
@@ -33,13 +43,19 @@ export async function GET(request: NextRequest) {
 
   const scopedThreads =
     selectedCampaign === "All campaigns"
-      ? db.threads
-      : db.threads.filter((t) => t.campaign === selectedCampaign);
+      ? userThreads
+      : userThreads.filter((t) => t.campaign === selectedCampaign);
 
   const totalLeads = scopedThreads.length;
   const outboundSent = scopedThreads.reduce(
     (sum, t) =>
-      sum + t.messages.filter((m) => m.direction === "outbound").length,
+      sum +
+      t.messages.filter(
+        (m) =>
+          m.direction === "outbound" &&
+          m.deliveryStatus !== "failed" &&
+          m.deliveryStatus !== "local_only"
+      ).length,
     0
   );
   const inboundReplies = scopedThreads.reduce(

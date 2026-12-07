@@ -1,6 +1,19 @@
 import { connection, NextRequest, NextResponse } from "next/server";
+import { ASSIGNABLE_PAGE_OPTIONS, ROLE_DEFINITIONS } from "@/config/users";
+import {
+  createInviteToken,
+  getAuthenticatedUser,
+  resolvePublicOrigin,
+  sendUserInviteEmail,
+  toPublicUser,
+} from "@/lib/server/auth";
 import { aggregateUsers, mutateDb, readDb } from "@/lib/server/store";
-import type { UserAccountStatus, UserRole, WorkspaceUser } from "@/types";
+import type {
+  NavSectionId,
+  UserAccountStatus,
+  UserRole,
+  WorkspaceUser,
+} from "@/types";
 
 const AVATAR_TONES: Record<UserRole, string> = {
   Admin: "bg-[#1a3326] text-[#bcff01] border-[#bcff01]/40",
@@ -15,9 +28,17 @@ function makeInitials(name: string): string {
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
-export async function GET() {
+const VALID_SECTION_IDS = new Set<NavSectionId>(
+  ASSIGNABLE_PAGE_OPTIONS.map((p) => p.id)
+);
+
+export async function GET(request: NextRequest) {
   await connection();
   const db = await readDb();
+  const { user, needsBootstrap } = await getAuthenticatedUser(db, request);
+  if (!needsBootstrap && !user) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
   return NextResponse.json(aggregateUsers(db));
 }
 
@@ -30,6 +51,10 @@ export async function POST(request: NextRequest) {
       status?: UserAccountStatus;
       title?: string;
       assignedMailboxes?: string[];
+      allowedCampaigns?: string[];
+      allowedSections?: NavSectionId[];
+      fromMailbox?: string;
+      sendInvite?: boolean;
     };
 
     const name = body.name?.trim();
@@ -38,21 +63,54 @@ export async function POST(request: NextRequest) {
       body.role === "Admin" || body.role === "Manager" || body.role === "SDR"
         ? body.role
         : "SDR";
-    const status: UserAccountStatus =
-      body.status === "Active" ||
-      body.status === "Invited" ||
-      body.status === "Suspended"
-        ? body.status
-        : "Active";
 
-    if (!name || !email) {
+    if (!name || !email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       return NextResponse.json(
-        { error: "Name and email are required" },
+        { error: "Valid name and work email address are required." },
         { status: 400 }
       );
     }
 
-    const result = await mutateDb((db) => {
+    const preRead = await readDb();
+    const { user: actor, needsBootstrap } = await getAuthenticatedUser(
+      preRead,
+      request
+    );
+    if (!needsBootstrap && (!actor || actor.role !== "Admin")) {
+      return NextResponse.json(
+        { error: "Only workspace Admins can create or invite users." },
+        { status: 403 }
+      );
+    }
+
+    const sendInvite = body.sendInvite !== false;
+    const status: UserAccountStatus = sendInvite
+      ? "Invited"
+      : body.status === "Active" ||
+          body.status === "Invited" ||
+          body.status === "Suspended"
+        ? body.status
+        : "Invited";
+
+    const cleanSections = Array.isArray(body.allowedSections)
+      ? Array.from(
+          new Set(body.allowedSections.filter((s) => VALID_SECTION_IDS.has(s)))
+        )
+      : [...ROLE_DEFINITIONS[role].allowedSections];
+
+    const cleanCampaigns = Array.isArray(body.allowedCampaigns)
+      ? Array.from(
+          new Set(
+            body.allowedCampaigns.map((c) => c.trim()).filter(Boolean)
+          )
+        )
+      : [];
+
+    const invite = createInviteToken();
+    const origin = resolvePublicOrigin(request);
+    const inviteUrl = `${origin}/accept-invite?token=${invite.rawToken}`;
+
+    const createRes = await mutateDb((db) => {
       if (db.users.some((u) => u.email.toLowerCase() === email)) {
         return { duplicate: true as const };
       }
@@ -76,22 +134,82 @@ export async function POST(request: NextRequest) {
           Array.isArray(body.assignedMailboxes) &&
           body.assignedMailboxes.length > 0
             ? body.assignedMailboxes
-            : ["sales@devsohail.tech"],
+            : ["contact@devsohail.tech"],
+        allowedCampaigns: cleanCampaigns,
+        allowedSections:
+          cleanSections.length > 0
+            ? cleanSections
+            : [...ROLE_DEFINITIONS[role].allowedSections],
+        inviteTokenHash: invite.tokenHash,
+        inviteExpiresAt: invite.expiresAt,
         createdAt: new Date().toISOString().slice(0, 10),
       };
 
       db.users.push(newUser);
-      return { duplicate: false as const, user: newUser, ...aggregateUsers(db) };
+      return {
+        duplicate: false as const,
+        user: newUser,
+        dbSnapshot: db,
+      };
     });
 
-    if (result.duplicate) {
+    if (createRes.duplicate) {
       return NextResponse.json(
-        { error: "A user with this email already exists" },
+        { error: "A user with this email already exists." },
         { status: 409 }
       );
     }
 
-    return NextResponse.json(result, { status: 201 });
+    let emailDelivery: { sent: boolean; fromMailbox?: string; error?: string } = {
+      sent: false,
+    };
+
+    if (sendInvite) {
+      emailDelivery = await sendUserInviteEmail(createRes.dbSnapshot, {
+        user: createRes.user,
+        inviteUrl,
+        inviterName: actor?.name || "Sohail Shabbir",
+        fromMailbox: body.fromMailbox,
+      });
+
+      const finalAgg = await mutateDb((db) => {
+        const u = db.users.find((x) => x.id === createRes.user.id);
+        if (u) {
+          u.inviteSentViaMailflare = emailDelivery.sent;
+          u.lastInviteError = emailDelivery.sent
+            ? undefined
+            : emailDelivery.error;
+        }
+        return aggregateUsers(db);
+      });
+
+      return NextResponse.json(
+        {
+          ...finalAgg,
+          user: toPublicUser({
+            ...createRes.user,
+            inviteSentViaMailflare: emailDelivery.sent,
+            lastInviteError: emailDelivery.sent
+              ? undefined
+              : emailDelivery.error,
+          }),
+          inviteUrl,
+          emailDelivery,
+        },
+        { status: 201 }
+      );
+    }
+
+    const agg = aggregateUsers(createRes.dbSnapshot);
+    return NextResponse.json(
+      {
+        ...agg,
+        user: toPublicUser(createRes.user),
+        inviteUrl,
+        emailDelivery,
+      },
+      { status: 201 }
+    );
   } catch {
     return NextResponse.json(
       { error: "Invalid request payload" },

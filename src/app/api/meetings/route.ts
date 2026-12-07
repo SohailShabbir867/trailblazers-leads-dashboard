@@ -1,4 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
+import {
+  filterThreadsForUser,
+  getAuthenticatedUser,
+} from "@/lib/server/auth";
 import { aggregateMeetings, readDb } from "@/lib/server/store";
 
 export async function GET(request: NextRequest) {
@@ -8,7 +12,17 @@ export async function GET(request: NextRequest) {
   const search = (searchParams.get("search") ?? "").trim().toLowerCase();
 
   const db = await readDb();
-  const { meetings, summary, leads, todayKey } = aggregateMeetings(db);
+  const { user, needsBootstrap } = await getAuthenticatedUser(db, request);
+  if (!needsBootstrap && !user) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  const allowedThreads = filterThreadsForUser(db.threads, user);
+  const { meetings, summary, leads, todayKey } = aggregateMeetings(
+    db,
+    new Date(),
+    allowedThreads
+  );
 
   const filtered = meetings.filter((m) => {
     if (mailbox !== "All mailboxes" && m.mailbox !== mailbox) return false;

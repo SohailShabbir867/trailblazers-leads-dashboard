@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { DEFAULT_CAMPAIGN_TYPES } from "@/config/inbox";
 import {
+  filterThreadsForUser,
+  getAuthenticatedUser,
+} from "@/lib/server/auth";
+import {
   listMailflareMailboxes,
   resolveMailflareConfig,
 } from "@/lib/server/mailflare";
@@ -12,19 +16,26 @@ export async function GET(request: NextRequest) {
   const tag = request.nextUrl.searchParams.get("tag");
 
   const db = await readDb();
+  const { user, needsBootstrap } = await getAuthenticatedUser(db, request);
+  if (!needsBootstrap && !user) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
   const config = resolveMailflareConfig(db.mailflareIntegration);
   const mfMailboxes = config.adminApiKey
     ? (await listMailflareMailboxes(config)).mailboxes
     : [];
 
+  let threads = filterThreadsForUser(db.threads, user);
+  const totalScopedCount = threads.length;
+  const unreadScopedCount = threads.filter((t) => t.unread).length;
+
   const mailboxAddresses = Array.from(
     new Set([
       ...mfMailboxes.filter((m) => !m.disabled).map((m) => m.address),
-      ...db.threads.map((t) => t.mailbox),
+      ...threads.map((t) => t.mailbox),
     ])
   );
-
-  let threads = db.threads;
 
   if (mailbox && mailbox !== "All mailboxes") {
     const domain = mailbox.split("@")[1]?.toLowerCase() ?? "";
@@ -61,8 +72,8 @@ export async function GET(request: NextRequest) {
 
   return NextResponse.json({
     threads,
-    totalCount: db.threads.length,
-    unreadCount: db.threads.filter((t) => t.unread).length,
+    totalCount: totalScopedCount,
+    unreadCount: unreadScopedCount,
     mailboxes: mailboxAddresses,
     mailflareMailboxes: mfMailboxes,
     domainCampaignRules: db.domainCampaignRules,
