@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { Lock, ArrowRight, ShieldCheck } from "lucide-react";
+import { Lock, ArrowRight } from "lucide-react";
 import {
   SECTION_PATHS,
   getSectionFromPathname,
@@ -12,7 +12,7 @@ import {
   INITIAL_TEAM_TASKS,
   INITIAL_USERS,
   ROLE_DEFINITIONS,
-  canRoleAccessSection,
+  canUserAccessSection,
 } from "@/config/users";
 import { useTimeGreeting } from "@/lib/greeting";
 import type { NavSectionId, UserAvailability, WorkspaceUser } from "@/types";
@@ -20,17 +20,18 @@ import { WaveBackground } from "@/components/effects/WaveBackground";
 import { SidebarRail } from "@/components/layout/SidebarRail";
 import { TopBar } from "@/components/layout/TopBar";
 import { WorkspaceProvider } from "@/components/layout/WorkspaceContext";
-import { SignedOutPage } from "@/components/pages/SignedOutPage";
+import { PageLoadingScreen } from "@/components/ui/LoadingState";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const activeSection = getSectionFromPathname(pathname);
 
+  const [authChecked, setAuthChecked] = useState(false);
+  const [authenticated, setAuthenticated] = useState(false);
   const [sidebarExpanded, setSidebarExpanded] = useState(false);
   const [animationsEnabled, setAnimationsEnabled] = useState(true);
   const [userStatus, setUserStatus] = useState<UserAvailability>("Operational");
-  const [isSignedOut, setIsSignedOut] = useState(false);
   const [inboxUnreadCount, setInboxUnreadCount] = useState(
     () => INITIAL_INBOX_THREADS.filter((t) => t.unread).length
   );
@@ -70,47 +71,69 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let cancelled = false;
-    fetch("/api/inbox", { cache: "no-store" })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { unreadCount?: number } | null) => {
-        if (!cancelled && typeof data?.unreadCount === "number") {
-          setInboxUnreadCount(data.unreadCount);
-        }
-      })
-      .catch(() => {
-        // Keep initial unread count fallback
-      });
 
-    fetch("/api/users", { cache: "no-store" })
+    fetch("/api/auth/session", { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
       .then(
         (
-          data: {
-            users?: WorkspaceUser[];
-            activeUser?: WorkspaceUser;
-            summary?: { openTasks?: number };
+          sessionData: {
+            authenticated?: boolean;
+            user?: WorkspaceUser | null;
           } | null
         ) => {
-          if (cancelled || !data) return;
-          if (Array.isArray(data.users) && data.users.length > 0) {
-            setWorkspaceUsers(data.users);
+          if (cancelled) return;
+          if (!sessionData?.authenticated || !sessionData.user) {
+            setAuthenticated(false);
+            setAuthChecked(true);
+            router.replace("/login");
+            return;
           }
-          if (data.activeUser) {
-            setActiveUser(data.activeUser);
-          }
-          if (typeof data.summary?.openTasks === "number") {
-            setOpenTasksCount(data.summary.openTasks);
-          }
+          setActiveUser(sessionData.user);
+          setAuthenticated(true);
+          setAuthChecked(true);
+
+          fetch("/api/inbox", { cache: "no-store" })
+            .then((res) => (res.ok ? res.json() : null))
+            .then((data: { unreadCount?: number } | null) => {
+              if (!cancelled && typeof data?.unreadCount === "number") {
+                setInboxUnreadCount(data.unreadCount);
+              }
+            })
+            .catch(() => {});
+
+          fetch("/api/users", { cache: "no-store" })
+            .then((res) => (res.ok ? res.json() : null))
+            .then(
+              (
+                data: {
+                  users?: WorkspaceUser[];
+                  summary?: { openTasks?: number };
+                } | null
+              ) => {
+                if (cancelled || !data) return;
+                if (Array.isArray(data.users) && data.users.length > 0) {
+                  setWorkspaceUsers(data.users);
+                }
+                if (typeof data.summary?.openTasks === "number") {
+                  setOpenTasksCount(data.summary.openTasks);
+                }
+              }
+            )
+            .catch(() => {});
         }
       )
       .catch(() => {
-        // Keep fallback users state
+        if (!cancelled) {
+          setAuthenticated(false);
+          setAuthChecked(true);
+          router.replace("/login");
+        }
       });
 
     return () => {
       cancelled = true;
     };
-  }, [pathname]);
+  }, [pathname, router]);
 
   const navigateTo = (section: NavSectionId) => {
     const target = SECTION_PATHS[section] ?? "/";
@@ -120,47 +143,32 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   };
 
   const switchActiveUser = async (userId: string) => {
-    const targetUser = workspaceUsers.find((u) => u.id === userId);
-    if (targetUser) {
-      setActiveUser(targetUser);
-      if (!canRoleAccessSection(targetUser.role, activeSection)) {
-        router.push(SECTION_PATHS.inbox);
-      }
-    }
-    try {
-      const res = await fetch(`/api/users/${encodeURIComponent(userId)}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ setActive: true }),
-      });
-      if (res.ok) {
-        const data = (await res.json()) as {
-          users?: WorkspaceUser[];
-          activeUser?: WorkspaceUser;
-        };
-        if (Array.isArray(data.users)) setWorkspaceUsers(data.users);
-        if (data.activeUser) setActiveUser(data.activeUser);
-      }
-    } catch {
-      // Optimistic switch already applied
-    }
+    await refreshWorkspaceUsers();
+    void userId;
   };
 
-  const isSectionAllowed = canRoleAccessSection(activeUser.role, activeSection);
-  const firstAdmin =
-    workspaceUsers.find((u) => u.role === "Admin" && u.status === "Active") ??
-    workspaceUsers[0];
+  const handleLogout = async () => {
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+    } catch {
+      // Ignore logout network error
+    }
+    setAuthenticated(false);
+    router.replace("/login");
+  };
 
-  if (isSignedOut) {
-    return (
-      <SignedOutPage
-        animationsEnabled={animationsEnabled}
-        onSignIn={() => {
-          setIsSignedOut(false);
-          navigateTo("home");
-        }}
-      />
-    );
+  const isSectionAllowed = canUserAccessSection(activeUser, activeSection);
+  const firstAllowedSection =
+    activeUser.allowedSections?.[0] ??
+    ROLE_DEFINITIONS[activeUser.role].allowedSections[0] ??
+    "inbox";
+
+  if (!authChecked) {
+    return <PageLoadingScreen label="Authenticating Lead Desk..." />;
+  }
+
+  if (!authenticated) {
+    return <PageLoadingScreen label="Redirecting to sign in..." />;
   }
 
   return (
@@ -177,7 +185,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         refreshWorkspaceUsers,
       }}
     >
-      <div className="relative flex h-screen w-full overflow-hidden bg-[#050908] text-[#eef2f0]">
+      <div className="relative flex h-dvh w-full overflow-hidden bg-[#050908] text-[#eef2f0]">
         {/* Animated Wave Lines & Glows — rendered only on the Home landing page */}
         {activeSection === "home" && (
           <WaveBackground animationsEnabled={animationsEnabled} />
@@ -196,7 +204,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             openTasksCount > 0 ? String(openTasksCount) : undefined
           }
           activeRole={activeUser.role}
-          onLogout={() => setIsSignedOut(true)}
+          allowedSections={activeUser.allowedSections}
+          onLogout={handleLogout}
         />
 
         {/* Main Content Area */}
@@ -205,8 +214,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           {activeSection === "home" && (
             <TopBar
               activeUser={activeUser}
-              workspaceUsers={workspaceUsers}
-              onSwitchUser={switchActiveUser}
               userStatus={userStatus}
               onToggleUserStatus={() =>
                 setUserStatus((prev) =>
@@ -217,7 +224,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               onToggleAnimations={() => setAnimationsEnabled((prev) => !prev)}
               onOpenSettings={() => navigateTo("settings")}
               onOpenUsers={() => navigateTo("users")}
-              onLogout={() => setIsSignedOut(true)}
+              onLogout={handleLogout}
             />
           )}
 
@@ -235,29 +242,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <h2 className="mt-3 text-lg font-bold text-white">
                   Section Restricted
                 </h2>
-                <p className="mt-1.5 text-xs leading-relaxed text-[#96a49e]">
-                  {ROLE_DEFINITIONS[activeUser.role].tagline} This section
-                  requires elevated workspace access.
+                <p className="mt-1.5 text-xs leading-relaxed text-[#a7b8b1]">
+                  Your Admin has restricted access to this page. Open one of your
+                  assigned sections below.
                 </p>
                 <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
                   <button
                     type="button"
-                    onClick={() => navigateTo("inbox")}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#d6feb8] px-3.5 py-2 text-xs font-semibold text-[#050908] hover:bg-[#bcff01]"
+                    onClick={() => navigateTo(firstAllowedSection)}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#d6feb8] px-3.5 py-2 text-xs font-semibold text-[#050908] hover:bg-[#bcff01]"
                   >
-                    <span>Go to Inbox</span>
+                    <span>Open Assigned Workspace</span>
                     <ArrowRight className="h-3.5 w-3.5" />
                   </button>
-                  {firstAdmin && firstAdmin.id !== activeUser.id && (
-                    <button
-                      type="button"
-                      onClick={() => switchActiveUser(firstAdmin.id)}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#bcff01]/35 bg-[#1a2e1f] px-3.5 py-2 text-xs font-medium text-[#bcff01] hover:bg-[#2a4c3c]"
-                    >
-                      <ShieldCheck className="h-3.5 w-3.5" />
-                      <span>Switch to Admin ({firstAdmin.name})</span>
-                    </button>
-                  )}
                 </div>
               </div>
             </main>

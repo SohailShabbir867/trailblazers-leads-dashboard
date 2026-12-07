@@ -23,8 +23,6 @@ import type {
 
 interface TopBarProps {
   activeUser: WorkspaceUser;
-  workspaceUsers: WorkspaceUser[];
-  onSwitchUser: (userId: string) => void;
   userStatus: UserAvailability;
   onToggleUserStatus: () => void;
   animationsEnabled: boolean;
@@ -36,8 +34,6 @@ interface TopBarProps {
 
 export function TopBar({
   activeUser,
-  workspaceUsers,
-  onSwitchUser,
   userStatus,
   onToggleUserStatus,
   animationsEnabled,
@@ -324,43 +320,18 @@ export function TopBar({
                 )}
               </div>
 
-              {/* Quick Switch Role Persona */}
-              {workspaceUsers.length > 1 && (
-                <div className="mt-1.5 border-b border-[#9bd9b2]/10 pb-1.5">
-                  <p className="px-3 py-1 font-mono text-[10px] tracking-wider text-[#7c8c86] uppercase">
-                    Switch Role Preview
-                  </p>
-                  <div className="flex max-h-36 flex-col gap-0.5 overflow-y-auto">
-                    {workspaceUsers
-                      .filter((u) => u.status === "Active")
-                      .map((u) => {
-                        const isCurrent = u.id === activeUser.id;
-                        return (
-                          <button
-                            key={u.id}
-                            type="button"
-                            onClick={() => {
-                              onSwitchUser(u.id);
-                              setOpenMenu(null);
-                            }}
-                            className={`flex w-full items-center justify-between rounded-lg px-3 py-1.5 text-left text-[11.5px] transition-colors ${
-                              isCurrent
-                                ? "bg-[#2a4c3c]/55 font-medium text-[#bcff01]"
-                                : "text-[#cdd7d3] hover:bg-[#1a2221]"
-                            }`}
-                          >
-                            <span className="truncate">{u.name}</span>
-                            <span
-                              className={`rounded border px-1.5 py-0.5 font-mono text-[9.5px] ${ROLE_DEFINITIONS[u.role].badgeClasses}`}
-                            >
-                              {u.role}
-                            </span>
-                          </button>
-                        );
-                      })}
+              {/* Active Campaign Scope Summary */}
+              {Array.isArray(activeUser.allowedCampaigns) &&
+                activeUser.allowedCampaigns.length > 0 && (
+                  <div className="mt-1.5 border-b border-[#9bd9b2]/10 px-3 py-1.5">
+                    <p className="font-mono text-[10px] text-[#9eb0a9] uppercase">
+                      Campaign Scope
+                    </p>
+                    <p className="mt-0.5 truncate text-[11px] font-medium text-[#7dd3fc]">
+                      {activeUser.allowedCampaigns.join(", ")}
+                    </p>
                   </div>
-                </div>
-              )}
+                )}
 
               <div className="mt-1.5">
                 <button

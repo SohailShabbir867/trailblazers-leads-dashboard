@@ -13,8 +13,9 @@ import {
   PRIMARY_AFTER_REPORTING,
   REPORTING_SUBITEMS,
 } from "@/config/navigation";
-import { canRoleAccessSection, ROLE_DEFINITIONS } from "@/config/users";
+import { canUserAccessSection, ROLE_DEFINITIONS } from "@/config/users";
 import type { NavItem, NavSectionId, UserRole } from "@/types";
+import { BrandLogoMark } from "@/components/ui/LoadingState";
 
 interface SidebarRailProps {
   activeSection: NavSectionId;
@@ -24,6 +25,7 @@ interface SidebarRailProps {
   inboxBadge?: string;
   tasksBadge?: string;
   activeRole: UserRole;
+  allowedSections?: NavSectionId[];
   onLogout: () => void;
 }
 
@@ -35,20 +37,22 @@ export function SidebarRail({
   inboxBadge,
   tasksBadge,
   activeRole,
+  allowedSections,
   onLogout,
 }: SidebarRailProps) {
   const [reportingOpen, setReportingOpen] = useState(false);
 
+  const userScope = { role: activeRole, allowedSections };
   const visibleBeforeReporting = PRIMARY_BEFORE_REPORTING.filter((item) =>
-    canRoleAccessSection(activeRole, item.id)
+    canUserAccessSection(userScope, item.id)
   );
   const visibleAfterReporting = PRIMARY_AFTER_REPORTING.filter((item) =>
-    canRoleAccessSection(activeRole, item.id)
+    canUserAccessSection(userScope, item.id)
   );
   const visibleReportingSubitems = REPORTING_SUBITEMS.filter((sub) =>
-    canRoleAccessSection(activeRole, sub.id)
+    canUserAccessSection(userScope, sub.id)
   );
-  const canSeeSettings = canRoleAccessSection(activeRole, "settings");
+  const canSeeSettings = canUserAccessSection(userScope, "settings");
 
   const isReportingChildActive = visibleReportingSubitems.some(
     (sub) => sub.id === activeSection
@@ -121,23 +125,16 @@ export function SidebarRail({
               type="button"
               onClick={() => onSelectSection("home")}
               title="Lead Desk — Home"
-              className="group flex items-center gap-2.5 rounded-xl transition-transform duration-150 hover:scale-[1.02] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#bcff01]/70"
+              className="group flex cursor-pointer items-center gap-2.5 rounded-xl transition-transform duration-150 hover:scale-[1.02] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#bcff01]/70"
             >
-              <span
-                className="flex h-8 w-[32px] shrink-0 items-center justify-center text-[19px] font-black tracking-tighter text-[#bcff01]"
-                style={{
-                  textShadow: "0 0 18px rgba(188, 255, 1, 0.45)",
-                }}
-              >
-                DS
-              </span>
+              <BrandLogoMark size={32} />
               {isExpanded && (
                 <span className="flex flex-col text-left leading-none whitespace-nowrap">
-                  <span className="text-[13.5px] font-semibold tracking-tight text-[#eef2f0]">
+                  <span className="text-[13.5px] font-semibold text-[#eef2f0]">
                     Lead Desk
                   </span>
-                  <span className="mt-1 font-mono text-[10px] text-[#7c8c86]">
-                    v2 workspace
+                  <span className="mt-1 font-mono text-[10px] text-[#9eb0a9]">
+                    CRM Workspace
                   </span>
                 </span>
               )}
