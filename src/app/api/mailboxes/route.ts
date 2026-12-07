@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { DEFAULT_CAMPAIGN_TYPES } from "@/config/inbox";
+import { requireWorkspaceSession } from "@/lib/server/auth";
 import {
   connectMailflareDomain,
   createMailflareMailbox,
@@ -14,10 +15,17 @@ import {
   toPublicMailboxSmtpMap,
   verifyGmailSmtp,
 } from "@/lib/server/smtp";
-import { mutateDb, readDb, resolveActiveUser } from "@/lib/server/store";
+import { mutateDb, readDb } from "@/lib/server/store";
 
 export async function GET(request: NextRequest) {
   const db = await readDb();
+  const session = await requireWorkspaceSession(db, request);
+  if (!session.ok) {
+    return NextResponse.json(
+      { error: session.error },
+      { status: session.status }
+    );
+  }
   const config = resolveMailflareConfig(db.mailflareIntegration);
 
   const [domainsRes, mailboxesRes] = await Promise.all([
@@ -57,11 +65,13 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     const db = await readDb();
-    const activeUser = resolveActiveUser(db);
-    if (activeUser.role !== "Admin") {
+    const session = await requireWorkspaceSession(db, request, {
+      adminOnly: true,
+    });
+    if (!session.ok) {
       return NextResponse.json(
-        { error: "Admin role is required to manage domains and custom emails" },
-        { status: 403 }
+        { error: session.error },
+        { status: session.status }
       );
     }
 

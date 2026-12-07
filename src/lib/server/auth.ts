@@ -223,6 +223,35 @@ export async function getAuthenticatedUser(
   return { user: matched, needsBootstrap };
 }
 
+export async function requireWorkspaceSession(
+  db: LeadDeskDb,
+  request: NextRequest,
+  options?: { adminOnly?: boolean }
+): Promise<
+  | { ok: true; user: WorkspaceUser }
+  | { ok: false; status: 401 | 403; error: string }
+> {
+  const { user, needsBootstrap } = await getAuthenticatedUser(db, request);
+  if (!needsBootstrap && !user) {
+    return { ok: false, status: 401, error: "Unauthorized" };
+  }
+  const effectiveUser =
+    user ??
+    db.users.find((u) => u.id === db.activeUserId) ??
+    db.users[0];
+  if (!effectiveUser) {
+    return { ok: false, status: 401, error: "Unauthorized" };
+  }
+  if (options?.adminOnly && effectiveUser.role !== "Admin") {
+    return {
+      ok: false,
+      status: 403,
+      error: "Admin role is required for this action.",
+    };
+  }
+  return { ok: true, user: effectiveUser };
+}
+
 export function filterThreadsForUser(
   threads: InboxThread[],
   user: WorkspaceUser | null

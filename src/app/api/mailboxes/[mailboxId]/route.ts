@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireWorkspaceSession } from "@/lib/server/auth";
 import {
   deleteMailflareMailbox,
   resolveMailflareConfig,
   updateMailflareMailbox,
 } from "@/lib/server/mailflare";
-import { readDb, resolveActiveUser } from "@/lib/server/store";
+import { readDb } from "@/lib/server/store";
 
 export async function PATCH(
   request: NextRequest,
@@ -12,10 +13,13 @@ export async function PATCH(
 ) {
   try {
     const db = await readDb();
-    if (resolveActiveUser(db).role !== "Admin") {
+    const session = await requireWorkspaceSession(db, request, {
+      adminOnly: true,
+    });
+    if (!session.ok) {
       return NextResponse.json(
-        { error: "Admin role required" },
-        { status: 403 }
+        { error: session.error },
+        { status: session.status }
       );
     }
 
@@ -44,14 +48,17 @@ export async function PATCH(
 }
 
 export async function DELETE(
-  _request: NextRequest,
+  request: NextRequest,
   { params }: { params: Promise<{ mailboxId: string }> }
 ) {
   const db = await readDb();
-  if (resolveActiveUser(db).role !== "Admin") {
+  const session = await requireWorkspaceSession(db, request, {
+    adminOnly: true,
+  });
+  if (!session.ok) {
     return NextResponse.json(
-      { error: "Admin role required" },
-      { status: 403 }
+      { error: session.error },
+      { status: session.status }
     );
   }
 

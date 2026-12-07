@@ -1,19 +1,22 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireWorkspaceSession } from "@/lib/server/auth";
 import {
   normalizeAppPassword,
   toPublicMailboxSmtpMap,
   verifyGmailSmtp,
 } from "@/lib/server/smtp";
-import { mutateDb, readDb, resolveActiveUser } from "@/lib/server/store";
+import { mutateDb, readDb } from "@/lib/server/store";
 
 export async function PUT(request: NextRequest) {
   try {
     const db = await readDb();
-    const activeUser = resolveActiveUser(db);
-    if (activeUser.role !== "Admin") {
+    const session = await requireWorkspaceSession(db, request, {
+      adminOnly: true,
+    });
+    if (!session.ok) {
       return NextResponse.json(
-        { error: "Admin role is required to configure mailbox SMTP" },
-        { status: 403 }
+        { error: session.error },
+        { status: session.status }
       );
     }
 
@@ -89,11 +92,13 @@ export async function PUT(request: NextRequest) {
 
 export async function DELETE(request: NextRequest) {
   const db = await readDb();
-  const activeUser = resolveActiveUser(db);
-  if (activeUser.role !== "Admin") {
+  const session = await requireWorkspaceSession(db, request, {
+    adminOnly: true,
+  });
+  if (!session.ok) {
     return NextResponse.json(
-      { error: "Admin role required" },
-      { status: 403 }
+      { error: session.error },
+      { status: session.status }
     );
   }
 

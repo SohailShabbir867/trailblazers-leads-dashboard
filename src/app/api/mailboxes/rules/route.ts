@@ -1,13 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
-import { mutateDb, readDb, resolveActiveUser } from "@/lib/server/store";
+import { requireWorkspaceSession } from "@/lib/server/auth";
+import { mutateDb, readDb } from "@/lib/server/store";
 
 export async function PUT(request: NextRequest) {
   try {
     const snapshot = await readDb();
-    if (resolveActiveUser(snapshot).role !== "Admin") {
+    const session = await requireWorkspaceSession(snapshot, request, {
+      adminOnly: true,
+    });
+    if (!session.ok) {
       return NextResponse.json(
-        { error: "Only Admins can configure domain campaign routing" },
-        { status: 403 }
+        { error: session.error },
+        { status: session.status }
       );
     }
 
