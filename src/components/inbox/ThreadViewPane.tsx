@@ -17,14 +17,20 @@ import {
   ChevronUp,
   ChevronLeft,
   ChevronRight,
+  AlertTriangle,
+  RefreshCw,
 } from "lucide-react";
 import type { InboxMeeting, InboxThread } from "@/types";
 import { BookMeetingPopover } from "./BookMeetingPopover";
+import { Spinner } from "@/components/ui/LoadingState";
 
 interface ThreadViewPaneProps {
   thread: InboxThread;
-  onSendMessage: (threadId: string, body: string) => void;
-  onSendAiDraft: (threadId: string, editedBody?: string) => void;
+  sendingReply?: boolean;
+  retryingMessageId?: string | null;
+  onSendMessage: (threadId: string, body: string) => Promise<boolean>;
+  onRetryMessage?: (threadId: string, messageId: string) => Promise<boolean>;
+  onSendAiDraft: (threadId: string, editedBody?: string) => Promise<boolean>;
   onRejectAiDraft: (threadId: string) => void;
   onGenerateAiDraft: (threadId: string) => void;
   onAddMeeting: (
@@ -40,7 +46,10 @@ type ComposerMode = "reply" | "note" | "aiDraft";
 
 export function ThreadViewPane({
   thread,
+  sendingReply = false,
+  retryingMessageId = null,
   onSendMessage,
+  onRetryMessage,
   onSendAiDraft,
   onRejectAiDraft,
   onGenerateAiDraft,
@@ -64,14 +73,17 @@ export function ThreadViewPane({
 
   // Book Meeting Calendar popover
   const [calendarOpen, setCalendarOpen] = useState(false);
-  const [feedbackBanner, setFeedbackBanner] = useState<string | null>(null);
+  const [feedbackBanner, setFeedbackBanner] = useState<{
+    text: string;
+    tone: "success" | "error";
+  } | null>(null);
 
   const isEditingCurrentDraft =
     thread.aiDraft !== null && editingDraftId === thread.aiDraft.id;
 
-  const showToast = (msg: string) => {
-    setFeedbackBanner(msg);
-    setTimeout(() => setFeedbackBanner(null), 2600);
+  const showToast = (text: string, tone: "success" | "error" = "success") => {
+    setFeedbackBanner({ text, tone });
+    setTimeout(() => setFeedbackBanner(null), 3200);
   };
 
   const toggleMessageExpanded = (messageId: string) => {
@@ -91,20 +103,25 @@ export function ThreadViewPane({
     }
   };
 
-  const handleComposerSubmit = (e: React.FormEvent) => {
+  const handleComposerSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = composerText.trim();
     if (!trimmed) return;
 
     if (composerMode === "reply") {
-      if (thread.suppressed) return;
-      onSendMessage(thread.id, trimmed);
-      showToast(`Sent from ${thread.mailbox}`);
+      if (thread.suppressed || sendingReply) return;
+      const ok = await onSendMessage(thread.id, trimmed);
+      if (ok) {
+        setComposerText("");
+        showToast(`Sent from ${thread.mailbox}`, "success");
+      } else {
+        showToast("Delivery failed — inspect error on message", "error");
+      }
     } else if (composerMode === "note") {
       onAddNote(thread.id, trimmed);
-      showToast("Internal note saved");
+      setComposerText("");
+      showToast("Internal note saved", "success");
     }
-    setComposerText("");
   };
 
   return (
@@ -150,8 +167,14 @@ export function ThreadViewPane({
                 />
               )}
               {feedbackBanner && (
-                <span className="ml-1 hidden rounded-full bg-[#2a4c3c]/75 px-2 py-0.5 font-mono text-[10px] text-[#d6feb8] md:inline">
-                  {feedbackBanner}
+                <span
+                  className={`ml-1 hidden rounded-full px-2 py-0.5 font-mono text-[10px] md:inline ${
+                    feedbackBanner.tone === "error"
+                      ? "bg-[#2a131a] text-rose-200 ring-1 ring-rose-400/40"
+                      : "bg-[#2a4c3c]/75 text-[#d6feb8]"
+                  }`}
+                >
+                  {feedbackBanner.text}
                 </span>
               )}
             </div>
@@ -222,7 +245,12 @@ export function ThreadViewPane({
         <div className="flex flex-col gap-2.5">
           {thread.messages.map((msg) => {
             const isOutbound = msg.direction === "outbound";
-            const isExpanded = Boolean(expandedMessageIds[msg.id]);
+            const isFailed =
+              isOutbound &&
+              (msg.deliveryStatus === "failed" ||
+                msg.deliveryStatus === "local_only");
+            const isExpanded = isFailed || Boolean(expandedMessageIds[msg.id]);
+            const isRetrying = retryingMessageId === msg.id;
 
             return (
               <div
@@ -233,20 +261,28 @@ export function ThreadViewPane({
               >
                 <div
                   className={`w-full max-w-[84%] rounded-xl border transition-colors ${
-                    isOutbound
-                      ? "border-[#9bd9b2]/20 bg-[#141f1b]/90 hover:border-[#bcff01]/35"
-                      : "border-white/[0.08] bg-[#161d1d]/95 hover:border-[#9bd9b2]/25"
+                    isFailed
+                      ? "border-rose-400/45 bg-[#241217]/95"
+                      : isOutbound
+                        ? "border-[#9bd9b2]/20 bg-[#141f1b]/90 hover:border-[#bcff01]/35"
+                        : "border-white/[0.08] bg-[#161d1d]/95 hover:border-[#9bd9b2]/25"
                   }`}
                 >
                   <button
                     type="button"
                     onClick={() => toggleMessageExpanded(msg.id)}
                     aria-expanded={isExpanded}
-                    className="flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left"
+                    className="flex w-full cursor-pointer items-center justify-between gap-3 px-3.5 py-2.5 text-left"
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
                       {isOutbound ? (
-                        <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[#bcff01]/45 bg-[#0a120d] text-[10px] font-black text-[#bcff01]">
+                        <div
+                          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-[10px] font-black ${
+                            isFailed
+                              ? "border-rose-400/45 bg-[#2a131a] text-rose-300"
+                              : "border-[#bcff01]/45 bg-[#0a120d] text-[#bcff01]"
+                          }`}
+                        >
                           DS
                         </div>
                       ) : (
@@ -261,23 +297,36 @@ export function ThreadViewPane({
                           <span className="font-semibold text-[#eef2f0]">
                             {msg.senderName}
                           </span>
-                          <span className="rounded bg-white/[0.05] px-1.5 py-0.5 font-mono text-[9.5px] text-[#8b9892]">
-                            {isOutbound ? "Sent" : "Received"}
-                          </span>
+                          {isFailed ? (
+                            <span className="inline-flex items-center gap-1 rounded border border-rose-400/40 bg-[#32151d] px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-rose-200">
+                              <AlertTriangle className="h-2.5 w-2.5" aria-hidden="true" />
+                              Failed
+                            </span>
+                          ) : (
+                            <span
+                              className={`rounded px-1.5 py-0.5 font-mono text-[9.5px] ${
+                                isOutbound
+                                  ? "border border-[#bcff01]/25 bg-[#18291d] text-[#c1ed38]"
+                                  : "bg-white/[0.06] text-[#a7b8b1]"
+                              }`}
+                            >
+                              {isOutbound ? "Sent" : "Received"}
+                            </span>
+                          )}
                           {msg.attachment && !isExpanded && (
                             <Paperclip className="h-3 w-3 text-[#9bd9b2]" />
                           )}
                         </div>
-                        <p className="mt-0.5 truncate font-mono text-[10.5px] text-[#7c8c86]">
+                        <p className="mt-0.5 truncate font-mono text-[10.5px] text-[#9eb0a9]">
                           {isOutbound
-                            ? `to ${thread.email}`
+                            ? `${msg.mailbox} → ${thread.email}`
                             : msg.senderEmail}
                         </p>
                       </div>
                     </div>
 
                     <div className="flex shrink-0 items-center gap-2">
-                      <span className="font-mono text-[10.5px] text-[#75847e]">
+                      <span className="font-mono text-[10.5px] text-[#8fa19a]">
                         {msg.time}
                       </span>
                       <span className="flex h-6 w-6 items-center justify-center rounded-md bg-white/[0.04] text-[#9bd9b2]">
@@ -292,6 +341,40 @@ export function ThreadViewPane({
 
                   {isExpanded && (
                     <div className="border-t border-white/[0.06] px-3.5 pt-2.5 pb-3">
+                      {isFailed && (
+                        <div className="mb-2.5 flex flex-col justify-between gap-2 rounded-lg border border-rose-400/35 bg-[#2e141c] px-3 py-2 text-[11px] text-rose-200 sm:flex-row sm:items-center">
+                          <div className="flex items-start gap-1.5">
+                            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-300" />
+                            <span>
+                              {msg.deliveryError ||
+                                "Mailflare could not deliver this message."}
+                            </span>
+                          </div>
+                          {onRetryMessage && (
+                            <button
+                              type="button"
+                              disabled={isRetrying || sendingReply}
+                              onClick={async () => {
+                                const ok = await onRetryMessage(thread.id, msg.id);
+                                showToast(
+                                  ok
+                                    ? `Sent via ${msg.mailbox}`
+                                    : "Retry failed on mailbox",
+                                  ok ? "success" : "error"
+                                );
+                              }}
+                              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-rose-300/45 bg-[#3d1a24] px-2.5 py-1 font-semibold text-white transition-colors hover:bg-rose-500 disabled:opacity-50"
+                            >
+                              {isRetrying ? (
+                                <Spinner className="size-3" />
+                              ) : (
+                                <RefreshCw className="h-3 w-3" />
+                              )}
+                              <span>{isRetrying ? "Retrying..." : "Retry Send"}</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
                       <p className="text-[12.5px] leading-relaxed whitespace-pre-line text-[#d6e2dc]">
                         {msg.body}
                       </p>
@@ -300,7 +383,7 @@ export function ThreadViewPane({
                           <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#0d1211] px-2.5 py-1 text-[11px] text-[#cdd7d3]">
                             <Paperclip className="h-3 w-3 text-[#9bd9b2]" />
                             <span>{msg.attachment.name}</span>
-                            <span className="text-[#75847e]">
+                            <span className="text-[#8fa19a]">
                               · {msg.attachment.size}
                             </span>
                           </span>
@@ -379,15 +462,21 @@ export function ThreadViewPane({
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      disabled={thread.suppressed}
-                      onClick={() => {
-                        onSendAiDraft(thread.id);
+                      disabled={thread.suppressed || sendingReply}
+                      onClick={async () => {
+                        const ok = await onSendAiDraft(thread.id);
                         setComposerMode("reply");
-                        showToast(`AI draft sent via ${thread.mailbox}`);
+                        showToast(
+                          ok
+                            ? `Sent via ${thread.mailbox}`
+                            : "Failed to send — check message status",
+                          ok ? "success" : "error"
+                        );
                       }}
-                      className="rounded-lg bg-[#d6feb8] px-3 py-1 text-[11px] font-semibold text-[#050908] transition-colors hover:bg-[#bcff01] disabled:cursor-not-allowed disabled:opacity-40"
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[#d6feb8] px-3 py-1 text-[11px] font-semibold text-[#050908] transition-colors hover:bg-[#bcff01] disabled:cursor-not-allowed disabled:opacity-40"
                     >
-                      Send
+                      {sendingReply && <Spinner className="size-3" />}
+                      <span>{sendingReply ? "Sending..." : "Send"}</span>
                     </button>
                     <button
                       type="button"
@@ -433,16 +522,27 @@ export function ThreadViewPane({
                     </button>
                     <button
                       type="button"
-                      disabled={thread.suppressed}
-                      onClick={() => {
-                        onSendAiDraft(thread.id, draftEditValue.trim());
+                      disabled={thread.suppressed || sendingReply}
+                      onClick={async () => {
+                        const ok = await onSendAiDraft(
+                          thread.id,
+                          draftEditValue.trim()
+                        );
                         setEditingDraftId(null);
                         setComposerMode("reply");
-                        showToast("Edited draft sent");
+                        showToast(
+                          ok
+                            ? `Sent via ${thread.mailbox}`
+                            : "Failed to send — check message status",
+                          ok ? "success" : "error"
+                        );
                       }}
-                      className="rounded-lg bg-[#d6feb8] px-3 py-1 text-[11px] font-semibold text-[#050908] hover:bg-[#bcff01] disabled:opacity-40"
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[#d6feb8] px-3 py-1 text-[11px] font-semibold text-[#050908] hover:bg-[#bcff01] disabled:opacity-40"
                     >
-                      Save &amp; Send
+                      {sendingReply && <Spinner className="size-3" />}
+                      <span>
+                        {sendingReply ? "Sending..." : "Save & Send"}
+                      </span>
                     </button>
                   </div>
                 </div>
@@ -517,14 +617,24 @@ export function ThreadViewPane({
                 type="submit"
                 disabled={
                   !composerText.trim() ||
-                  (composerMode === "reply" && thread.suppressed)
+                  (composerMode === "reply" &&
+                    (thread.suppressed || sendingReply))
                 }
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#d6feb8] px-3.5 py-1.5 text-xs font-semibold text-[#050908] shadow-[0_0_16px_rgba(188,255,1,0.18)] transition-all hover:bg-[#bcff01] disabled:cursor-not-allowed disabled:opacity-40"
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#d6feb8] px-3.5 py-1.5 text-xs font-semibold text-[#050908] shadow-[0_0_16px_rgba(188,255,1,0.18)] transition-all hover:bg-[#bcff01] disabled:cursor-not-allowed disabled:opacity-40"
               >
-                <span>
-                  {composerMode === "reply" ? "Send Reply" : "Save Note"}
-                </span>
-                <ArrowRight className="h-3.5 w-3.5" />
+                {composerMode === "reply" && sendingReply ? (
+                  <>
+                    <Spinner className="size-3.5" />
+                    <span>Sending...</span>
+                  </>
+                ) : (
+                  <>
+                    <span>
+                      {composerMode === "reply" ? "Send Reply" : "Save Note"}
+                    </span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </>
+                )}
               </button>
             </div>
           </form>

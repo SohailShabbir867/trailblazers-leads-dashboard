@@ -2,7 +2,14 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Mail, ChevronDown, Tag, Check, Megaphone } from "lucide-react";
+import {
+  Mail,
+  ChevronDown,
+  Tag,
+  Check,
+  Megaphone,
+  AlertTriangle,
+} from "lucide-react";
 import {
   DEFAULT_CAMPAIGN_TYPES,
   DEFAULT_DOMAIN_CAMPAIGN_RULES,
@@ -16,6 +23,7 @@ import { ConversationListPane } from "@/components/inbox/ConversationListPane";
 import { ThreadViewPane } from "@/components/inbox/ThreadViewPane";
 import { LeadDetailsPane } from "@/components/inbox/LeadDetailsPane";
 import { useWorkspace } from "@/components/layout/WorkspaceContext";
+import { SectionSkeleton } from "@/components/ui/LoadingState";
 
 export function InboxPageView() {
   const router = useRouter();
@@ -24,6 +32,11 @@ export function InboxPageView() {
   const requestedMailbox = searchParams.get("mailbox");
   const { setInboxUnreadCount } = useWorkspace();
   const [threads, setThreads] = useState<InboxThread[]>(INITIAL_INBOX_THREADS);
+  const [loading, setLoading] = useState(true);
+  const [sendingReply, setSendingReply] = useState(false);
+  const [retryingMessageId, setRetryingMessageId] = useState<string | null>(
+    null
+  );
   const [mailboxList, setMailboxList] = useState<string[]>(() =>
     INBOX_MAILBOX_FILTERS.filter((m) => m !== "All mailboxes")
   );
@@ -33,7 +46,10 @@ export function InboxPageView() {
   const [availableCampaigns, setAvailableCampaigns] = useState<string[]>([
     ...DEFAULT_CAMPAIGN_TYPES,
   ]);
-  const [deliveryToast, setDeliveryToast] = useState<string | null>(null);
+  const [deliveryToast, setDeliveryToast] = useState<{
+    text: string;
+    tone: "success" | "error" | "info";
+  } | null>(null);
 
   const [mailboxFilter, setMailboxFilter] = useState<MailboxFilter>(
     () => requestedMailbox || "All mailboxes"
@@ -51,9 +67,12 @@ export function InboxPageView() {
 
   const filterBarRef = useRef<HTMLDivElement>(null);
 
-  const showDeliveryToast = (msg: string) => {
-    setDeliveryToast(msg);
-    setTimeout(() => setDeliveryToast(null), 3200);
+  const showDeliveryToast = (
+    text: string,
+    tone: "success" | "error" | "info" = "info"
+  ) => {
+    setDeliveryToast({ text, tone });
+    setTimeout(() => setDeliveryToast(null), 4000);
   };
 
   // Sync threads, Mailflare mailboxes & domain-to-campaign rules on mount
@@ -89,6 +108,9 @@ export function InboxPageView() {
       )
       .catch(() => {
         // Keep initial fallback threads if offline
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
       });
     return () => {
       cancelled = true;
@@ -213,7 +235,11 @@ export function InboxPageView() {
     }
   };
 
-  const handleSendMessage = async (threadId: string, body: string) => {
+  const handleSendMessage = async (
+    threadId: string,
+    body: string
+  ): Promise<boolean> => {
+    setSendingReply(true);
     try {
       const res = await fetch(
         `/api/inbox/${encodeURIComponent(threadId)}/reply`,
@@ -223,26 +249,75 @@ export function InboxPageView() {
           body: JSON.stringify({ message: body }),
         }
       );
-      if (res.ok) {
-        const data = (await res.json()) as {
-          thread?: InboxThread;
-          delivery?: { sent: boolean; mode: string; error?: string };
-        };
-        if (data.thread) replaceThread(data.thread);
-        if (data.delivery) {
-          showDeliveryToast(
-            data.delivery.sent
-              ? "Dispatched via Mailflare"
-              : data.delivery.error ?? "Saved locally"
-          );
-        }
+      const data = (await res.json().catch(() => ({}))) as {
+        thread?: InboxThread;
+        delivery?: { sent: boolean; mode: string; error?: string };
+        error?: string;
+      };
+      if (data.thread) replaceThread(data.thread);
+
+      if (res.ok && data.delivery?.sent) {
+        showDeliveryToast("Sent via Mailflare", "success");
+        return true;
       }
+
+      const reason =
+        data.delivery?.error ||
+        data.error ||
+        `Delivery failed (HTTP ${res.status})`;
+      showDeliveryToast(`Failed: ${reason}`, "error");
+      return false;
     } catch {
-      // Fallback error ignored in UI
+      showDeliveryToast("Network error while sending email", "error");
+      return false;
+    } finally {
+      setSendingReply(false);
     }
   };
 
-  const handleSendAiDraft = async (threadId: string, editedBody?: string) => {
+  const handleRetryMessage = async (
+    threadId: string,
+    messageId: string
+  ): Promise<boolean> => {
+    setRetryingMessageId(messageId);
+    try {
+      const res = await fetch(
+        `/api/inbox/${encodeURIComponent(threadId)}/reply`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ retryMessageId: messageId }),
+        }
+      );
+      const data = (await res.json().catch(() => ({}))) as {
+        thread?: InboxThread;
+        delivery?: { sent: boolean; mode: string; error?: string };
+        error?: string;
+      };
+      if (data.thread) replaceThread(data.thread);
+
+      if (res.ok && data.delivery?.sent) {
+        showDeliveryToast("Retry succeeded via Mailflare", "success");
+        return true;
+      }
+
+      const reason =
+        data.delivery?.error || data.error || "Retry failed via Mailflare";
+      showDeliveryToast(`Retry failed: ${reason}`, "error");
+      return false;
+    } catch {
+      showDeliveryToast("Network error during retry", "error");
+      return false;
+    } finally {
+      setRetryingMessageId(null);
+    }
+  };
+
+  const handleSendAiDraft = async (
+    threadId: string,
+    editedBody?: string
+  ): Promise<boolean> => {
+    setSendingReply(true);
     try {
       const res = await fetch(
         `/api/inbox/${encodeURIComponent(threadId)}/draft`,
@@ -256,22 +331,27 @@ export function InboxPageView() {
           ),
         }
       );
-      if (res.ok) {
-        const data = (await res.json()) as {
-          thread?: InboxThread;
-          delivery?: { sent: boolean; mode: string; error?: string };
-        };
-        if (data.thread) replaceThread(data.thread);
-        if (data.delivery) {
-          showDeliveryToast(
-            data.delivery.sent
-              ? "Dispatched via Mailflare"
-              : data.delivery.error ?? "Saved locally"
-          );
-        }
+      const data = (await res.json().catch(() => ({}))) as {
+        thread?: InboxThread;
+        delivery?: { sent: boolean; mode: string; error?: string };
+        error?: string;
+      };
+      if (data.thread) replaceThread(data.thread);
+
+      if (res.ok && data.delivery?.sent) {
+        showDeliveryToast("Draft sent via Mailflare", "success");
+        return true;
       }
+
+      const reason =
+        data.delivery?.error || data.error || "Failed to send AI draft";
+      showDeliveryToast(`Failed: ${reason}`, "error");
+      return false;
     } catch {
-      // Fallback ignored
+      showDeliveryToast("Network error while sending draft", "error");
+      return false;
+    } finally {
+      setSendingReply(false);
     }
   };
 
@@ -442,7 +522,27 @@ export function InboxPageView() {
       if (res.ok) {
         const data = (await res.json()) as { thread?: InboxThread };
         if (data.thread) replaceThread(data.thread);
-        showDeliveryToast(`Campaign updated to ${campaign}`);
+        showDeliveryToast(`Campaign updated to ${campaign}`, "success");
+      }
+    } catch {
+      // Fallback ignored
+    }
+  };
+
+  const handleChangeLeadStage = async (threadId: string, stage: string) => {
+    try {
+      const res = await fetch(
+        `/api/inbox/${encodeURIComponent(threadId)}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ stage }),
+        }
+      );
+      if (res.ok) {
+        const data = (await res.json()) as { thread?: InboxThread };
+        if (data.thread) replaceThread(data.thread);
+        showDeliveryToast(`Stage updated to ${stage}`, "success");
       }
     } catch {
       // Fallback ignored
@@ -450,7 +550,7 @@ export function InboxPageView() {
   };
 
   return (
-    <div className="mx-auto flex h-full w-full max-w-[1440px] flex-col px-4 pb-3 sm:px-5">
+    <div className="mx-auto flex h-full w-full max-w-[1540px] flex-col pl-16 pr-3 pb-3 sm:pl-20 sm:pr-5">
       {/* Compact Top Filter Bar */}
       <div
         ref={filterBarRef}
@@ -678,13 +778,31 @@ export function InboxPageView() {
         )}
 
         {deliveryToast && (
-          <span className="ml-auto rounded-lg border border-[#bcff01]/35 bg-[#192b1e] px-2.5 py-1 font-mono text-[10.5px] text-[#bcff01]">
-            {deliveryToast}
+          <span
+            role="status"
+            aria-live="polite"
+            className={`ml-auto inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-[10.5px] ${
+              deliveryToast.tone === "error"
+                ? "border-rose-400/45 bg-[#2a131a] text-rose-200"
+                : deliveryToast.tone === "success"
+                  ? "border-[#bcff01]/40 bg-[#192b1e] text-[#bcff01]"
+                  : "border-[#38bdf8]/35 bg-[#10202b] text-[#7dd3fc]"
+            }`}
+          >
+            {deliveryToast.tone === "error" && (
+              <AlertTriangle className="h-3 w-3 shrink-0" />
+            )}
+            <span>{deliveryToast.text}</span>
           </span>
         )}
       </div>
 
       {/* 3-Pane Workspace */}
+      {loading ? (
+        <div className="flex-1 overflow-y-auto">
+          <SectionSkeleton cards={3} rows={6} />
+        </div>
+      ) : (
       <div className="grid min-h-0 flex-1 grid-cols-1 gap-3.5 lg:grid-cols-12">
         <ConversationListPane
           threads={filteredThreads}
@@ -698,7 +816,10 @@ export function InboxPageView() {
           <>
             <ThreadViewPane
               thread={activeThread}
+              sendingReply={sendingReply}
+              retryingMessageId={retryingMessageId}
               onSendMessage={handleSendMessage}
+              onRetryMessage={handleRetryMessage}
               onSendAiDraft={handleSendAiDraft}
               onRejectAiDraft={handleRejectAiDraft}
               onGenerateAiDraft={handleGenerateAiDraft}
@@ -713,6 +834,7 @@ export function InboxPageView() {
                 thread={activeThread}
                 availableCampaigns={availableCampaigns}
                 onChangeCampaign={handleChangeLeadCampaign}
+                onChangeStage={handleChangeLeadStage}
                 onSaveExtractedContact={handleSaveExtractedContact}
                 onAddNote={handleAddNote}
               />
@@ -748,6 +870,7 @@ export function InboxPageView() {
           </div>
         )}
       </div>
+      )}
     </div>
   );
 }

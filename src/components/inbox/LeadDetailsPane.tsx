@@ -34,14 +34,25 @@ interface LeadDetailsPaneProps {
   thread: InboxThread;
   availableCampaigns?: string[];
   onChangeCampaign?: (threadId: string, campaign: string) => void;
+  onChangeStage?: (threadId: string, stage: string) => void;
   onSaveExtractedContact: (threadId: string, contactId: string) => void;
   onAddNote: (threadId: string, noteText: string) => void;
 }
+
+const LEAD_STAGES = [
+  "New",
+  "Review",
+  "Contacted",
+  "Qualified",
+  "Meeting",
+  "Won",
+];
 
 export function LeadDetailsPane({
   thread,
   availableCampaigns = ["RoomBridge Hostels", "Software Services"],
   onChangeCampaign,
+  onChangeStage,
   onSaveExtractedContact,
   onAddNote,
 }: LeadDetailsPaneProps) {
@@ -184,6 +195,31 @@ export function LeadDetailsPane({
               <Tag className="h-3 w-3 shrink-0" />
               <span className="truncate">{thread.category}</span>
             </span>
+          </div>
+        )}
+
+        {onChangeStage && (
+          <div className="grid grid-cols-[82px_1fr] items-start gap-2">
+            <span className="pt-1 text-[#75847e]">Stage</span>
+            <div className="flex flex-wrap gap-1">
+              {LEAD_STAGES.map((st) => {
+                const active = thread.stage === st;
+                return (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => onChangeStage(thread.id, st)}
+                    className={`cursor-pointer rounded-md border px-2 py-0.5 text-[10.5px] font-medium transition-colors ${
+                      active
+                        ? "border-[#bcff01]/45 bg-[#1a2e1f] text-[#bcff01]"
+                        : "border-white/[0.08] bg-[#0b100f] text-[#a7b8b1] hover:border-white/20 hover:text-white"
+                    }`}
+                  >
+                    {st}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
 
