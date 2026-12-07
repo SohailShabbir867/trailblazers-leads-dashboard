@@ -35,6 +35,7 @@ yarn-error.log*
 
 # local runtime data store
 .data/
+.deploy_sha
 
 # vercel
 .vercel
