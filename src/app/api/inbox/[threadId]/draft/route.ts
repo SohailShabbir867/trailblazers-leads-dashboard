@@ -2,6 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireWorkspaceSession } from "@/lib/server/auth";
 import { sendEmailWithFallback } from "@/lib/server/smtp";
 import { mutateDb, readDb } from "@/lib/server/store";
+import {
+  buildTrackedEmailHtml,
+  createTrackingId,
+  resolveTrackingOrigin,
+} from "@/lib/server/tracking";
 
 export async function POST(
   request: NextRequest,
@@ -13,6 +18,7 @@ export async function POST(
       action?: "send" | "edit_and_send" | "reject" | "generate";
       editedBody?: string;
       fromMailbox?: string;
+      trackOpens?: boolean;
     };
 
     if (!body.action) {
@@ -97,14 +103,27 @@ export async function POST(
         ? previewTarget.subject
         : `Re: ${previewTarget.subject}`;
 
+    const trackOpens = body.trackOpens !== false;
+    const trackingId = trackOpens ? createTrackingId() : undefined;
+    const trackedHtml =
+      trackOpens && trackingId
+        ? buildTrackedEmailHtml(
+            bodyToSend,
+            trackingId,
+            resolveTrackingOrigin(request)
+          )
+        : undefined;
+
     const delivery = await sendEmailWithFallback(snapshot, {
       from: fromAddress,
       fromName: activeUser.name,
       to: previewTarget.email,
       subject,
       text: bodyToSend,
+      html: trackedHtml,
     });
 
+    const sentAtIso = new Date().toISOString();
     const nowLabel = new Date().toLocaleTimeString("en-US", {
       hour: "numeric",
       minute: "2-digit",
@@ -134,6 +153,10 @@ export async function POST(
         body: bodyToSend,
         deliveryStatus: delivery.sent ? "sent" : "failed",
         deliveryError: delivery.sent ? undefined : delivery.error,
+        trackingId,
+        trackOpens,
+        sentAtIso: delivery.sent ? sentAtIso : undefined,
+        openCount: 0,
       });
       return { status: 200 as const, thread: target };
     });

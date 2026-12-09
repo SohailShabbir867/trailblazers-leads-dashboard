@@ -2,6 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireWorkspaceSession } from "@/lib/server/auth";
 import { sendEmailWithFallback } from "@/lib/server/smtp";
 import { mutateDb, readDb } from "@/lib/server/store";
+import {
+  buildTrackedEmailHtml,
+  createTrackingId,
+  resolveTrackingOrigin,
+} from "@/lib/server/tracking";
 
 export async function POST(
   request: NextRequest,
@@ -13,6 +18,7 @@ export async function POST(
       message?: string;
       fromMailbox?: string;
       retryMessageId?: string;
+      trackOpens?: boolean;
     };
 
     const snapshot = await readDb();
@@ -66,14 +72,25 @@ export async function POST(
         ? previewTarget.subject
         : `Re: ${previewTarget.subject}`;
 
+    const trackOpens = body.trackOpens !== false;
+    const trackingId = trackOpens
+      ? existingFailedMsg?.trackingId || createTrackingId()
+      : undefined;
+    const trackedHtml =
+      trackOpens && trackingId
+        ? buildTrackedEmailHtml(text, trackingId, resolveTrackingOrigin(request))
+        : undefined;
+
     const delivery = await sendEmailWithFallback(snapshot, {
       from: fromAddress,
       fromName: activeUser.name,
       to: previewTarget.email,
       subject,
       text,
+      html: trackedHtml,
     });
 
+    const sentAtIso = new Date().toISOString();
     const nowLabel = new Date().toLocaleTimeString("en-US", {
       hour: "numeric",
       minute: "2-digit",
@@ -103,6 +120,12 @@ export async function POST(
           msgTarget.mailbox = fromAddress;
           msgTarget.senderEmail = fromAddress;
           msgTarget.time = delivery.sent ? nowLabel : msgTarget.time;
+          if (delivery.sent) {
+            msgTarget.sentAtIso = sentAtIso;
+            msgTarget.trackOpens = trackOpens;
+            if (trackingId) msgTarget.trackingId = trackingId;
+            msgTarget.openCount = msgTarget.openCount ?? 0;
+          }
         }
       } else {
         target.messages.push({
@@ -115,6 +138,10 @@ export async function POST(
           body: text,
           deliveryStatus: delivery.sent ? "sent" : "failed",
           deliveryError: delivery.sent ? undefined : delivery.error,
+          trackingId,
+          trackOpens,
+          sentAtIso: delivery.sent ? sentAtIso : undefined,
+          openCount: 0,
         });
       }
       return { status: 200 as const, thread: target };

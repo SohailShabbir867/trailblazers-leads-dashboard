@@ -76,6 +76,13 @@ export interface InboxMessage {
   attachment?: InboxAttachment;
   deliveryStatus?: "sent" | "local_only" | "failed";
   deliveryError?: string;
+  trackingId?: string;
+  trackOpens?: boolean;
+  sentAtIso?: string;
+  openCount?: number;
+  firstOpenedAt?: string;
+  lastOpenedAt?: string;
+  openedViaProxy?: boolean;
 }
 
 export interface MailflareDnsStatus {
