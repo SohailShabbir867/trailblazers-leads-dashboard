@@ -19,7 +19,11 @@ import {
   type MailboxFilter,
 } from "@/config/inbox";
 import type { InboxMeeting, InboxTag, InboxThread } from "@/types";
-import { ConversationListPane } from "@/components/inbox/ConversationListPane";
+import {
+  ConversationListPane,
+  type OpenStatusFilter,
+} from "@/components/inbox/ConversationListPane";
+import { getThreadOpenSummary } from "@/components/inbox/openTracking";
 import { ThreadViewPane } from "@/components/inbox/ThreadViewPane";
 import { LeadDetailsPane } from "@/components/inbox/LeadDetailsPane";
 import { useWorkspace } from "@/components/layout/WorkspaceContext";
@@ -60,6 +64,7 @@ export function InboxPageView() {
   const [tagFilter, setTagFilter] = useState<"All" | InboxTag>("All");
   const [tagOpen, setTagOpen] = useState(false);
   const [unreadOnly, setUnreadOnly] = useState(false);
+  const [openFilter, setOpenFilter] = useState<OpenStatusFilter>("all");
   const [showLeadDetails, setShowLeadDetails] = useState(true);
   const [selectedThreadId, setSelectedThreadId] = useState<string>(
     () => requestedThreadId ?? INITIAL_INBOX_THREADS[0]?.id ?? ""
@@ -121,6 +126,24 @@ export function InboxPageView() {
   useEffect(() => {
     setInboxUnreadCount(threads.filter((t) => t.unread).length);
   }, [threads, setInboxUnreadCount]);
+
+  // Gently poll Inbox every 20s while tab is visible so email open statuses update live
+  useEffect(() => {
+    const interval = setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") {
+        return;
+      }
+      fetch("/api/inbox", { cache: "no-store" })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: { threads?: InboxThread[] } | null) => {
+          if (data && Array.isArray(data.threads)) {
+            setThreads(data.threads);
+          }
+        })
+        .catch(() => {});
+    }, 20000);
+    return () => clearInterval(interval);
+  }, []);
 
   useEffect(() => {
     function handleOutside(e: MouseEvent) {
@@ -188,9 +211,19 @@ export function InboxPageView() {
     return campaignScoped.filter((t) => {
       if (tagFilter !== "All" && t.tag !== tagFilter) return false;
       if (unreadOnly && !t.unread) return false;
+      if (openFilter !== "all") {
+        const openSummary = getThreadOpenSummary(t);
+        if (openFilter === "opened" && !openSummary.hasOpened) return false;
+        if (
+          openFilter === "unopened" &&
+          (openSummary.sentCount === 0 || openSummary.hasOpened)
+        ) {
+          return false;
+        }
+      }
       return true;
     });
-  }, [campaignScoped, tagFilter, unreadOnly]);
+  }, [campaignScoped, tagFilter, unreadOnly, openFilter]);
 
   const effectiveThreadId = requestedThreadId ?? selectedThreadId;
 
@@ -237,7 +270,8 @@ export function InboxPageView() {
 
   const handleSendMessage = async (
     threadId: string,
-    body: string
+    body: string,
+    trackOpens = true
   ): Promise<boolean> => {
     setSendingReply(true);
     try {
@@ -246,7 +280,7 @@ export function InboxPageView() {
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ message: body }),
+          body: JSON.stringify({ message: body, trackOpens }),
         }
       );
       const data = (await res.json().catch(() => ({}))) as {
@@ -325,7 +359,8 @@ export function InboxPageView() {
 
   const handleSendAiDraft = async (
     threadId: string,
-    editedBody?: string
+    editedBody?: string,
+    trackOpens = true
   ): Promise<boolean> => {
     setSendingReply(true);
     try {
@@ -336,8 +371,8 @@ export function InboxPageView() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(
             editedBody
-              ? { action: "edit_and_send", editedBody }
-              : { action: "send" }
+              ? { action: "edit_and_send", editedBody, trackOpens }
+              : { action: "send", trackOpens }
           ),
         }
       );
@@ -832,7 +867,17 @@ export function InboxPageView() {
           threads={filteredThreads}
           selectedId={activeThread?.id ?? ""}
           unreadOnly={unreadOnly}
+          openFilter={openFilter}
           onToggleUnreadOnly={() => setUnreadOnly((p) => !p)}
+          onCycleOpenFilter={() =>
+            setOpenFilter((prev) =>
+              prev === "all"
+                ? "opened"
+                : prev === "opened"
+                  ? "unopened"
+                  : "all"
+            )
+          }
           onSelectThread={handleSelectThread}
         />
 

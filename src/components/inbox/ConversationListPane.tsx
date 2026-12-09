@@ -1,15 +1,20 @@
 "use client";
 
 import React from "react";
-import { ListFilter } from "lucide-react";
+import { Eye, EyeOff, ListFilter } from "lucide-react";
 import type { InboxThread } from "@/types";
 import { INBOX_TAG_STYLE } from "./tagStyles";
+import { formatOpenTimestamp, getThreadOpenSummary } from "./openTracking";
+
+export type OpenStatusFilter = "all" | "opened" | "unopened";
 
 interface ConversationListPaneProps {
   threads: InboxThread[];
   selectedId: string;
   unreadOnly: boolean;
+  openFilter: OpenStatusFilter;
   onToggleUnreadOnly: () => void;
+  onCycleOpenFilter: () => void;
   onSelectThread: (id: string) => void;
 }
 
@@ -17,7 +22,9 @@ export function ConversationListPane({
   threads,
   selectedId,
   unreadOnly,
+  openFilter,
   onToggleUnreadOnly,
+  onCycleOpenFilter,
   onSelectThread,
 }: ConversationListPaneProps) {
   return (
@@ -36,20 +43,50 @@ export function ConversationListPane({
           </span>
         </div>
 
-        <button
-          type="button"
-          onClick={onToggleUnreadOnly}
-          title={unreadOnly ? "Showing unread only" : "Filter unread only"}
-          aria-pressed={unreadOnly}
-          className={`flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
-            unreadOnly
-              ? "border-[#bcff01]/45 bg-[#2a4c3c]/55 text-[#bcff01]"
-              : "border-white/[0.07] bg-[#161e1d] text-[#8b9892] hover:text-[#eef2f0]"
-          }`}
-        >
-          <ListFilter className="h-3.5 w-3.5" />
-          {unreadOnly && <span>Unread</span>}
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onCycleOpenFilter}
+            title={
+              openFilter === "opened"
+                ? "Showing opened emails (click for unopened)"
+                : openFilter === "unopened"
+                  ? "Showing unopened sent emails (click for all)"
+                  : "Filter by email open status"
+            }
+            aria-pressed={openFilter !== "all"}
+            className={`flex cursor-pointer items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
+              openFilter === "opened"
+                ? "border-[#38bdf8]/45 bg-[#10202b] text-[#7dd3fc]"
+                : openFilter === "unopened"
+                  ? "border-amber-400/40 bg-[#2a2112] text-[#fde68a]"
+                  : "border-white/[0.07] bg-[#161e1d] text-[#8b9892] hover:text-[#eef2f0]"
+            }`}
+          >
+            {openFilter === "unopened" ? (
+              <EyeOff className="h-3.5 w-3.5" />
+            ) : (
+              <Eye className="h-3.5 w-3.5" />
+            )}
+            {openFilter === "opened" && <span>Opened</span>}
+            {openFilter === "unopened" && <span>Unopened</span>}
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleUnreadOnly}
+            title={unreadOnly ? "Showing unread only" : "Filter unread only"}
+            aria-pressed={unreadOnly}
+            className={`flex cursor-pointer items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
+              unreadOnly
+                ? "border-[#bcff01]/45 bg-[#2a4c3c]/55 text-[#bcff01]"
+                : "border-white/[0.07] bg-[#161e1d] text-[#8b9892] hover:text-[#eef2f0]"
+            }`}
+          >
+            <ListFilter className="h-3.5 w-3.5" />
+            {unreadOnly && <span>Unread</span>}
+          </button>
+        </div>
       </div>
 
       {/* Scrollable Thread List */}
@@ -68,6 +105,7 @@ export function ConversationListPane({
             const isSelected = thread.id === selectedId;
             const lastMsg = thread.messages[thread.messages.length - 1];
             const tagStyle = INBOX_TAG_STYLE[thread.tag];
+            const openSummary = getThreadOpenSummary(thread);
 
             return (
               <button
@@ -118,11 +156,43 @@ export function ConversationListPane({
                     <p className="truncate text-[11px] text-[#7c8c86]">
                       {lastMsg?.body ?? ""}
                     </p>
-                    <span
-                      className={`shrink-0 rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${tagStyle.badge}`}
-                    >
-                      {thread.tag}
-                    </span>
+                    <div className="flex shrink-0 items-center gap-1">
+                      {openSummary.sentCount > 0 &&
+                        (openSummary.hasOpened ? (
+                          <span
+                            title={
+                              openSummary.lastOpenedAt
+                                ? `Opened ${openSummary.totalOpens}× · Last: ${formatOpenTimestamp(openSummary.lastOpenedAt)}${openSummary.proxyOnly ? " (Mail privacy proxy)" : ""}`
+                                : `Opened ${openSummary.totalOpens}×`
+                            }
+                            className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-[9.5px] font-semibold ${
+                              openSummary.proxyOnly
+                                ? "border-[#38bdf8]/35 bg-[#10202b] text-[#7dd3fc]"
+                                : "border-[#bcff01]/35 bg-[#17281d] text-[#c1ed38]"
+                            }`}
+                          >
+                            <Eye className="h-2.5 w-2.5" aria-hidden="true" />
+                            <span>
+                              {openSummary.totalOpens > 1
+                                ? `Opened ${openSummary.totalOpens}×`
+                                : "Opened"}
+                            </span>
+                          </span>
+                        ) : (
+                          <span
+                            title="Sent email not opened yet"
+                            className="inline-flex items-center gap-1 rounded-md border border-white/[0.08] bg-[#161e1d] px-1.5 py-0.5 font-mono text-[9.5px] text-[#8b9892]"
+                          >
+                            <EyeOff className="h-2.5 w-2.5" aria-hidden="true" />
+                            <span>Unopened</span>
+                          </span>
+                        ))}
+                      <span
+                        className={`shrink-0 rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${tagStyle.badge}`}
+                      >
+                        {thread.tag}
+                      </span>
+                    </div>
                   </div>
                 </div>
               </button>

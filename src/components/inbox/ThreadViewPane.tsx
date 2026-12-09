@@ -19,18 +19,29 @@ import {
   ChevronRight,
   AlertTriangle,
   RefreshCw,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 import type { InboxMeeting, InboxThread } from "@/types";
 import { BookMeetingPopover } from "./BookMeetingPopover";
+import { formatOpenTimestamp } from "./openTracking";
 import { Spinner } from "@/components/ui/LoadingState";
 
 interface ThreadViewPaneProps {
   thread: InboxThread;
   sendingReply?: boolean;
   retryingMessageId?: string | null;
-  onSendMessage: (threadId: string, body: string) => Promise<boolean>;
+  onSendMessage: (
+    threadId: string,
+    body: string,
+    trackOpens: boolean
+  ) => Promise<boolean>;
   onRetryMessage?: (threadId: string, messageId: string) => Promise<boolean>;
-  onSendAiDraft: (threadId: string, editedBody?: string) => Promise<boolean>;
+  onSendAiDraft: (
+    threadId: string,
+    editedBody?: string,
+    trackOpens?: boolean
+  ) => Promise<boolean>;
   onRejectAiDraft: (threadId: string) => void;
   onGenerateAiDraft: (threadId: string) => void;
   onAddMeeting: (
@@ -60,6 +71,7 @@ export function ThreadViewPane({
 }: ThreadViewPaneProps) {
   const [composerMode, setComposerMode] = useState<ComposerMode>("reply");
   const [composerText, setComposerText] = useState("");
+  const [trackOpens, setTrackOpens] = useState(true);
   const [copiedEmail, setCopiedEmail] = useState(false);
 
   // Collapsed by default: messages only reveal full email body when clicked
@@ -110,7 +122,7 @@ export function ThreadViewPane({
 
     if (composerMode === "reply") {
       if (thread.suppressed || sendingReply) return;
-      const ok = await onSendMessage(thread.id, trimmed);
+      const ok = await onSendMessage(thread.id, trimmed, trackOpens);
       if (ok) {
         setComposerText("");
         showToast(`Sent from ${thread.mailbox}`, "success");
@@ -303,15 +315,54 @@ export function ThreadViewPane({
                               Failed
                             </span>
                           ) : (
-                            <span
-                              className={`rounded px-1.5 py-0.5 font-mono text-[9.5px] ${
-                                isOutbound
-                                  ? "border border-[#bcff01]/25 bg-[#18291d] text-[#c1ed38]"
-                                  : "bg-white/[0.06] text-[#a7b8b1]"
-                              }`}
-                            >
-                              {isOutbound ? "Sent" : "Received"}
-                            </span>
+                            <>
+                              <span
+                                className={`rounded px-1.5 py-0.5 font-mono text-[9.5px] ${
+                                  isOutbound
+                                    ? "border border-[#bcff01]/25 bg-[#18291d] text-[#c1ed38]"
+                                    : "bg-white/[0.06] text-[#a7b8b1]"
+                                }`}
+                              >
+                                {isOutbound ? "Sent" : "Received"}
+                              </span>
+                              {isOutbound &&
+                                ((msg.openCount ?? 0) > 0 ? (
+                                  <span
+                                    title={
+                                      msg.lastOpenedAt
+                                        ? `Opened ${msg.openCount}× · Last: ${formatOpenTimestamp(msg.lastOpenedAt)}${msg.openedViaProxy ? " (Mail privacy proxy)" : ""}`
+                                        : `Opened ${msg.openCount}×`
+                                    }
+                                    className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[9.5px] font-semibold ${
+                                      msg.openedViaProxy
+                                        ? "border-[#38bdf8]/35 bg-[#10202b] text-[#7dd3fc]"
+                                        : "border-[#bcff01]/35 bg-[#16291c] text-[#bcff01]"
+                                    }`}
+                                  >
+                                    <Eye
+                                      className="h-2.5 w-2.5"
+                                      aria-hidden="true"
+                                    />
+                                    <span>
+                                      {(msg.openCount ?? 0) > 1
+                                        ? `Opened ${msg.openCount}×`
+                                        : "Opened"}
+                                      {msg.openedViaProxy ? " (Proxy)" : ""}
+                                    </span>
+                                  </span>
+                                ) : msg.trackOpens ? (
+                                  <span
+                                    title="Tracking pixel active — not opened yet"
+                                    className="inline-flex items-center gap-1 rounded border border-white/[0.08] bg-[#161e1d] px-1.5 py-0.5 font-mono text-[9.5px] text-[#8b9892]"
+                                  >
+                                    <EyeOff
+                                      className="h-2.5 w-2.5"
+                                      aria-hidden="true"
+                                    />
+                                    <span>Not opened</span>
+                                  </span>
+                                ) : null)}
+                            </>
                           )}
                           {msg.attachment && !isExpanded && (
                             <Paperclip className="h-3 w-3 text-[#9bd9b2]" />
@@ -378,6 +429,22 @@ export function ThreadViewPane({
                       <p className="text-[12.5px] leading-relaxed whitespace-pre-line text-[#d6e2dc]">
                         {msg.body}
                       </p>
+                      {isOutbound && !isFailed && (msg.openCount ?? 0) > 0 && (
+                        <div className="mt-2.5 flex flex-wrap items-center gap-2 border-t border-white/[0.05] pt-2 font-mono text-[10.5px] text-[#9bd9b2]">
+                          <Eye className="h-3 w-3 text-[#bcff01]" aria-hidden="true" />
+                          <span>
+                            Opened {msg.openCount}×
+                            {msg.firstOpenedAt
+                              ? ` · First: ${formatOpenTimestamp(msg.firstOpenedAt)}`
+                              : ""}
+                            {msg.lastOpenedAt &&
+                            msg.lastOpenedAt !== msg.firstOpenedAt
+                              ? ` · Last: ${formatOpenTimestamp(msg.lastOpenedAt)}`
+                              : ""}
+                            {msg.openedViaProxy ? " · Apple/Privacy Proxy" : ""}
+                          </span>
+                        </div>
+                      )}
                       {msg.attachment && (
                         <div className="mt-2.5">
                           <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#0d1211] px-2.5 py-1 text-[11px] text-[#cdd7d3]">
@@ -442,6 +509,31 @@ export function ThreadViewPane({
               <span className="h-1.5 w-1.5 rounded-full bg-[#a78bfa]" />
             )}
           </button>
+
+          {composerMode !== "note" && (
+            <button
+              type="button"
+              onClick={() => setTrackOpens((p) => !p)}
+              aria-pressed={trackOpens}
+              title={
+                trackOpens
+                  ? "Open tracking pixel enabled for outbound email"
+                  : "Open tracking disabled (pure plain text)"
+              }
+              className={`ml-auto inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[10.5px] transition-colors ${
+                trackOpens
+                  ? "border-[#bcff01]/35 bg-[#18291d] text-[#c1ed38]"
+                  : "border-white/[0.08] bg-[#161e1d] text-[#8b9892] hover:text-white"
+              }`}
+            >
+              {trackOpens ? (
+                <Eye className="h-3 w-3" aria-hidden="true" />
+              ) : (
+                <EyeOff className="h-3 w-3" aria-hidden="true" />
+              )}
+              <span>{trackOpens ? "Track opens: ON" : "Track opens: OFF"}</span>
+            </button>
+          )}
         </div>
 
         {composerMode === "aiDraft" ? (
@@ -464,7 +556,11 @@ export function ThreadViewPane({
                       type="button"
                       disabled={thread.suppressed || sendingReply}
                       onClick={async () => {
-                        const ok = await onSendAiDraft(thread.id);
+                        const ok = await onSendAiDraft(
+                          thread.id,
+                          undefined,
+                          trackOpens
+                        );
                         setComposerMode("reply");
                         showToast(
                           ok
@@ -526,7 +622,8 @@ export function ThreadViewPane({
                       onClick={async () => {
                         const ok = await onSendAiDraft(
                           thread.id,
-                          draftEditValue.trim()
+                          draftEditValue.trim(),
+                          trackOpens
                         );
                         setEditingDraftId(null);
                         setComposerMode("reply");

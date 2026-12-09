@@ -19,9 +19,12 @@ import {
   Calendar,
   ExternalLink,
   ChevronDown,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 import type { InboxThread } from "@/types";
 import { INBOX_TAG_STYLE } from "./tagStyles";
+import { formatOpenTimestamp, getThreadOpenSummary } from "./openTracking";
 
 function normalizeExternalUrl(raw?: string): string | null {
   const val = raw?.trim();
@@ -61,6 +64,7 @@ export function LeadDetailsPane({
   const [campaignMenuOpen, setCampaignMenuOpen] = useState(false);
 
   const tagStyle = INBOX_TAG_STYLE[thread.tag];
+  const openSummary = getThreadOpenSummary(thread);
   const unsavedContacts = thread.extractedContacts.filter((c) => !c.saved);
   const websiteUrl = normalizeExternalUrl(thread.website);
   const linkedinUrl = normalizeExternalUrl(thread.linkedin);
@@ -312,6 +316,41 @@ export function LeadDetailsPane({
             <Activity className="h-3.5 w-3.5 shrink-0 text-[#bcff01]" />
             <span className="truncate">{thread.stage}</span>
           </span>
+        </div>
+
+        <div className="grid grid-cols-[82px_1fr] items-start gap-2">
+          <span className="pt-0.5 text-[#75847e]">Opens</span>
+          <div className="min-w-0">
+            {openSummary.sentCount === 0 ? (
+              <span className="text-[#75847e]">No email sent yet</span>
+            ) : openSummary.hasOpened ? (
+              <div>
+                <span
+                  className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[10.5px] font-semibold ${
+                    openSummary.proxyOnly
+                      ? "border-[#38bdf8]/35 bg-[#10202b] text-[#7dd3fc]"
+                      : "border-[#bcff01]/35 bg-[#18291d] text-[#c1ed38]"
+                  }`}
+                >
+                  <Eye className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  <span>
+                    Opened {openSummary.totalOpens}×
+                    {openSummary.proxyOnly ? " (Proxy)" : ""}
+                  </span>
+                </span>
+                {openSummary.lastOpenedAt && (
+                  <p className="mt-1 font-mono text-[10px] text-[#8b9892]">
+                    Last: {formatOpenTimestamp(openSummary.lastOpenedAt)}
+                  </p>
+                )}
+              </div>
+            ) : (
+              <span className="inline-flex items-center gap-1 rounded-md border border-white/[0.08] bg-[#161e1d] px-2 py-0.5 font-mono text-[10.5px] text-[#8b9892]">
+                <EyeOff className="h-3 w-3 shrink-0" aria-hidden="true" />
+                <span>Not opened yet</span>
+              </span>
+            )}
+          </div>
         </div>
       </div>
 
