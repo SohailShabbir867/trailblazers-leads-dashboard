@@ -34,6 +34,7 @@ function verifyWebhookRequest(
   if (auth === `Bearer ${secret}`) return true;
 
   const sig =
+    request.headers.get("x-email-platform-signature")?.trim() ||
     request.headers.get("x-mailflare-signature")?.trim() ||
     request.headers.get("x-signature")?.trim();
   if (sig) {
@@ -43,7 +44,11 @@ function verifyWebhookRequest(
       .update(rawBody)
       .digest("hex")
       .toLowerCase();
-    if (cleanSig === expected) return true;
+    const a = Buffer.from(cleanSig);
+    const b = Buffer.from(expected);
+    if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
+      return true;
+    }
   }
 
   return false;
@@ -68,7 +73,9 @@ export async function POST(request: NextRequest) {
     }
 
     const rawJson = JSON.parse(rawBody) as {
+      type?: string;
       event?: string;
+      test?: boolean;
       fromName?: string;
       fromEmail?: string;
       toMailbox?: string;
@@ -76,6 +83,8 @@ export async function POST(request: NextRequest) {
       body?: string;
       text?: string;
       data?: {
+        messageId?: string;
+        threadId?: string;
         from?: string;
         to?: string | string[];
         subject?: string;
@@ -84,7 +93,24 @@ export async function POST(request: NextRequest) {
       };
     };
 
-    // Support both direct Lead Desk JSON and Mailflare `email.received` event envelopes
+    if (rawJson.test === true) {
+      return NextResponse.json({
+        ok: true,
+        test: true,
+        event: rawJson.type ?? rawJson.event ?? "message.inbound",
+      });
+    }
+
+    const eventKind = (rawJson.type ?? rawJson.event ?? "").toLowerCase();
+    if (
+      eventKind &&
+      eventKind !== "message.inbound" &&
+      eventKind !== "email.received"
+    ) {
+      return NextResponse.json({ ok: true, ignored: eventKind });
+    }
+
+    // Support both direct Lead Desk JSON and Mailflare `message.inbound` envelopes
     const parsedFrom = parseEmailAddress(rawJson.data?.from);
     const rawTo = Array.isArray(rawJson.data?.to)
       ? rawJson.data?.to[0]
@@ -102,18 +128,24 @@ export async function POST(request: NextRequest) {
       rawJson.subject?.trim() ||
       rawJson.data?.subject?.trim() ||
       "New inbound inquiry";
-    const bodyText =
+    const explicitBody =
       rawJson.body?.trim() ||
       rawJson.text?.trim() ||
       rawJson.data?.text?.trim() ||
       rawJson.data?.body?.trim();
+    const isMailflareMetadataOnly =
+      !explicitBody && Boolean(rawJson.data?.messageId && fromEmail);
 
-    if (!fromEmail || !bodyText) {
+    if (!fromEmail || (!explicitBody && !isMailflareMetadataOnly)) {
       return NextResponse.json(
         { error: "fromEmail and body are required" },
         { status: 400 }
       );
     }
+
+    const bodyText =
+      explicitBody ||
+      `Inbound reply received via Mailflare (Subject: ${subjectText}). Open Mailflare Webmail (${config.baseUrl}) for full message details (ID: ${rawJson.data?.messageId}).`;
 
     const { tag, suppressed } = classifyInboundReply(bodyText);
     const extracted = extractSignatureContacts(bodyText);
